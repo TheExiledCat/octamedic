@@ -1,5 +1,52 @@
 # Changelog
 
+## v0.0.4 - 2026-11-30
+
+OctaMED's 5-8 channel player, and a block editor that shows 8, 12 and 16 tracks the way OctaMED
+does.
+
+### Added
+
+- The **CH.MODE 4 5 6 7 8** buttons on the PLAY page work. 5 to 8 switches to OctaMED's split
+  channel player, which plays two tracks on one audio channel by mixing them in software: track 0
+  shares a channel with track 4, 1 with 5, and so on. 5 splits one of the four channels, 8 splits
+  all of them. The two tracks are added together and clipped at 8 bits, so loud samples distort,
+  which is why OctaMED has you halve them. The stereo stays left, right, right, left. The mode is
+  saved with the song, with the 5-8 channel flag and the channel split OctaMED uses, so songs made
+  in OctaMED's 5-8 channel modes load into the right one
+- Switching from 4 channels to 5-8 asks **Halve the volume of all samples? (Y/N)**, and Y halves
+  every sample in the song. While the split player is on, instruments you load are halved too.
+  Hold **Shift** when you click to load one at its full volume
+- In the split player the tempo works like OctaMED's: it plays in SPD mode with a primary tempo of
+  at most 10, and loop starts and lengths round down to steps of 400 bytes, counted from the start
+  of the sample. The song keeps its own tempo and loops, only what you hear changes. The same
+  goes for `mmd_cli play` and `mmd_cli render`
+- The **TRKS 4 8 12 16** buttons on the BLOCK page set how many tracks the block has, and
+  **DEF** and **NEW HERE DEF** make blocks of 8 tracks while the split player is on
+- Blocks of 8, 12 and 16 tracks show every track at once, in the fonts OctaMED uses for them. The
+  track numbers over the tracks are hex, 0 to F, and the VU meters and oscilloscopes of the first
+  four tracks show at every size
+
+### Changed
+
+- The block editor no longer scrolls sideways. Ctrl+Left and Ctrl+Right, which jumped a screen of
+  tracks, are gone
+- Songs with more than four tracks that aren't in a 5-8 channel mode now only play their first
+  four, like OctaMED, in the GUI and in `mmd_cli play` and `mmd_cli render`. Pick CH.MODE 5 to 8
+  to hear the rest
+- The 1 and 4 in the status row and the tempo numbers look like OctaMED's, and so do the track
+  numbers over the block
+
+### Known issues
+
+- The **HQ** button next to CH.MODE is switched off, and there is no HQ mode yet
+- The split player doesn't have OctaMED's other limits: synth and hybrid sounds, MIDI, default
+  instrument volumes and the volume panel's relative volumes work as in the 4 channel player
+- In split mode a loop shorter than 400 bytes doesn't loop, which hasn't been checked against
+  OctaMED
+- In the 8 track block view the VU meters may sit a few pixels away from OctaMED's, and in the 12
+  and 16 track view the letters other than C and H are redrawn to match instead of copied
+
 ## v0.0.3 - 2026-11-15
 
 Sampling from a microphone or line input in the sample editor, shortcuts you can add to the file
