@@ -45,6 +45,7 @@ pub struct HeaderPanels {
     pub range: Range,
     pub transpose: Transpose,
     pub edit: Edit,
+    pub midi: Midi,
 }
 
 impl HeaderPanels {
@@ -59,6 +60,7 @@ impl HeaderPanels {
             range: Range::new(),
             transpose: Transpose::new(),
             edit: Edit::new(),
+            midi: Midi::new(),
         };
     }
 
@@ -73,6 +75,7 @@ impl HeaderPanels {
             HeaderMode::Range => Some(&mut self.range),
             HeaderMode::Transpose => Some(&mut self.transpose),
             HeaderMode::Edit => Some(&mut self.edit),
+            HeaderMode::Midi => Some(&mut self.midi),
         };
     }
 }
