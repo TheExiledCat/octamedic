@@ -50,6 +50,33 @@ impl Action for MainAction {
     }
 }
 
+/// Where the parts of the screen go.
+#[derive(Debug, PartialEq, Eq)]
+struct Layout {
+    title: Rect,
+    header: Rect,
+    editor: Rect,
+    footer: Rect,
+}
+
+impl Layout {
+    fn of(area: Rect) -> Self {
+        let (title, rest) = area.split_top(TITLE_HEIGHT);
+        let (header, rest) = rest.split_top(HEADER_HEIGHT);
+        // NTSC is the PAL screen with the bottom cut off, so only the footer loses lines. It's
+        // drawn as tall as it is on PAL and the edge of the screen cuts it, rather than squeezing
+        // it into what's left
+        let (editor, footer) = rest.split_top(EDITOR_HEIGHT);
+        let footer = Rect::new(footer.x, footer.y, footer.w, footer.h.max(INFO_HEIGHT));
+        return Self {
+            title,
+            header,
+            editor,
+            footer,
+        };
+    }
+}
+
 pub struct MainView {
     keys: Keymap<MainAction>,
     title: TitleBar,
@@ -175,11 +202,12 @@ impl Gadget<AppState, Event> for MainView {
     }
 
     fn render(&mut self, state: &AppState, area: Rect, painter: &mut Painter) {
-        let (title, rest) = area.split_top(TITLE_HEIGHT);
-        let (header, rest) = rest.split_top(HEADER_HEIGHT);
-        // NTSC is too short for all of it, the editor gives up lines so the info line stays
-        let editor_height = EDITOR_HEIGHT.min(rest.h - INFO_HEIGHT);
-        let (editor, footer) = rest.split_top(editor_height);
+        let Layout {
+            title,
+            header,
+            editor,
+            footer,
+        } = Layout::of(area);
         self.title.render(state, title, painter);
         self.copyright.render(state, title, painter);
         self.header.render(state, header, painter);
@@ -294,12 +322,51 @@ impl KeyActions for MainView {
 #[cfg(test)]
 mod tests {
     use octamedic_core::{
+        amiga::clock::VideoStandard,
         data::{pattern::OctamedicPattern, project::OctamedicProject},
         engine::handle::EngineHandle,
     };
     use rustuition::rect::Point;
 
     use super::*;
+    use crate::app::{mode::HeaderMode, screen};
+
+    #[test]
+    fn ntsc_only_loses_the_footer() {
+        let pal = Layout::of(screen(VideoStandard::Pal).rect());
+        let ntsc = Layout::of(screen(VideoStandard::Ntsc).rect());
+        assert_eq!(pal.editor, Rect::new(0, 77, 640, 120));
+        assert_eq!(
+            (pal.title, pal.header, pal.editor),
+            (ntsc.title, ntsc.header, ntsc.editor)
+        );
+        assert_eq!(pal.footer, Rect::new(0, 197, 640, 59));
+        // as tall as the info line is, with the screen's edge at 200 cutting it
+        assert_eq!(ntsc.footer, Rect::new(0, 197, 640, INFO_HEIGHT));
+    }
+
+    #[test]
+    fn every_screen_draws_on_ntsc() {
+        use rustuition::target::Framebuffer;
+
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        state.set_video(VideoStandard::Ntsc);
+        let mut view = MainView::new();
+        for main in [
+            MainMode::BlockEditor,
+            MainMode::Files,
+            MainMode::SampleEditor,
+            MainMode::SongList,
+            MainMode::NotationEditor,
+        ] {
+            state.set_modes(HeaderMode::Play, main);
+            let mut screen = Framebuffer::new(640, 200);
+            let area = screen.bounds();
+            view.render(&state, area, &mut Painter::new(&mut screen, &state.palette));
+            // the footer's memory box is in the last three lines
+            assert_ne!(screen.pixel(0, 198), Some([0, 0, 0]), "{main:?}");
+        }
+    }
 
     #[test]
     fn ready_to_record_says_how_long_it_takes() {
