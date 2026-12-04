@@ -22,6 +22,7 @@ use octamedic_core::{
     engine::{engine::PlayMode, handle::EngineHandle},
     import::sample::SampleChannel,
     input::{AudioInput, InputSettings, Recorder},
+    midi::{MidiEvent, MidiListener, octamed_note},
 };
 use rustuition::palette::{Color, IntuitionColorPalette};
 
@@ -280,6 +281,10 @@ pub struct AppState {
     sampling: Option<Sampling>,
     // what RECORD got, for the sample editor to put in the sample
     recorded: Option<Vec<i8>>,
+    // listening to the MIDI keyboard, if there is one
+    midi_listener: Option<MidiListener>,
+    // the MIDI notes that are down, and the track each one plays on, for letting go of it
+    midi_notes: Vec<(u8, usize)>,
 }
 
 // the song's colours, as the screen shows them
@@ -370,7 +375,10 @@ impl AppState {
             saved_position: 0,
             sampling: None,
             recorded: None,
+            midi_listener: None,
+            midi_notes: Vec::new(),
         };
+        state.connect_midi_input();
         state.send_all_to_engine();
         state.reset_history();
         state.saved_position = state.history.position();
@@ -386,6 +394,14 @@ impl AppState {
 
     pub fn update(&mut self) {
         self.flush_config();
+        let events: Vec<MidiEvent> = self
+            .midi_listener
+            .iter()
+            .flat_map(|listener| listener.events())
+            .collect();
+        for event in events {
+            self.handle_midi(event);
+        }
         if let Some(start) = self.playback_start_time {
             if self.is_playing() {
                 self.time = start.elapsed();
@@ -674,6 +690,90 @@ impl AppState {
 
     /// The device the sample editor records from, `None` for the system's default. Nothing has
     /// it open, so it's only opened when something records.
+    pub fn midi_input_device(&self) -> Option<&str> {
+        return self.config.midi.input.as_deref();
+    }
+
+    /// Listens to this MIDI port from now on, or to none.
+    pub fn set_midi_input_device(&mut self, device: Option<String>) {
+        if device != self.config.midi.input {
+            self.config_mut().midi.input = device;
+        }
+        self.connect_midi_input();
+    }
+
+    pub fn midi_output_device(&self) -> Option<&str> {
+        return self.config.midi.output.as_deref();
+    }
+
+    // nothing sends to it yet, so picking one only saves it
+    pub fn set_midi_output_device(&mut self, device: Option<String>) {
+        if device != self.config.midi.output {
+            self.config_mut().midi.output = device;
+        }
+    }
+
+    /// Whether a MIDI input is open and being listened to.
+    pub fn midi_input_active(&self) -> bool {
+        return self.midi_listener.is_some();
+    }
+
+    // closes what was open, then opens the saved port. a port that isn't there says so and leaves
+    // the choice saved, for when it's plugged in again
+    fn connect_midi_input(&mut self) {
+        self.midi_listener = None;
+        self.midi_notes.clear();
+        let Some(device) = self.config.midi.input.clone() else {
+            return;
+        };
+        match MidiListener::connect(&device) {
+            Ok(listener) => self.midi_listener = Some(listener),
+            Err(error) => self.notify(format!("MIDI input: {error}")),
+        }
+    }
+
+    fn handle_midi(&mut self, event: MidiEvent) {
+        match event {
+            MidiEvent::NoteOn { note, .. } => self.midi_note_on(note),
+            MidiEvent::NoteOff { note, .. } => self.midi_note_off(note),
+        }
+    }
+
+    /// A key on the MIDI keyboard going down. It plays on the cursor's track like a typed note
+    /// key, and in edit mode on the block editor it's written there too, and the cursor moves on.
+    pub fn midi_note_on(&mut self, midi_note: u8) {
+        let Some(value) = octamed_note(midi_note) else {
+            return;
+        };
+        let note = OctamedicNote { value };
+        let cursor = self.cursor;
+        self.play_note(cursor.track, note);
+        self.midi_notes.retain(|&(held, _)| held != midi_note);
+        self.midi_notes.push((midi_note, cursor.track));
+        let writes = cursor.edit_mode && cursor.column == 0;
+        if !writes || self.main_mode != MainMode::BlockEditor {
+            return;
+        }
+        self.enter_note(cursor.track, cursor.line, note);
+        if self.play_on_note && !self.is_playing() {
+            self.start(PlayStart::Block);
+        }
+        self.advance_after_note();
+    }
+
+    /// A key on the MIDI keyboard coming up lets go of the note it played.
+    pub fn midi_note_off(&mut self, midi_note: u8) {
+        let Some(index) = self
+            .midi_notes
+            .iter()
+            .position(|&(held, _)| held == midi_note)
+        else {
+            return;
+        };
+        let (_, track) = self.midi_notes.remove(index);
+        self.release_note(track);
+    }
+
     pub fn input_device(&self) -> Option<&str> {
         return self.config.input.device.as_deref();
     }
@@ -2132,6 +2232,102 @@ mod tests {
         assert_eq!(cell.note.value, 13);
         assert_eq!(cell.instrument_id, InstrumentId(5));
         assert!(!state.is_saved());
+    }
+
+    fn note_at(state: &AppState, line: usize, track: usize) -> u8 {
+        return state
+            .active_pattern()
+            .unwrap()
+            .track(line, track)
+            .unwrap()
+            .note
+            .value;
+    }
+
+    #[test]
+    fn a_midi_key_writes_its_note_in_edit_mode_and_moves_on() {
+        let mut state = state();
+        state.cursor.edit_mode = true;
+        state.cursor.track = 1;
+        // middle C is C-3
+        state.midi_note_on(60);
+        assert_eq!(note_at(&state, 0, 1), 25);
+        let cell = *state.active_pattern().unwrap().track(0, 1).unwrap();
+        assert_eq!(cell.instrument_id, state.active_instrument);
+        assert_eq!(state.cursor.line, 1);
+        state.midi_note_on(62);
+        assert_eq!(note_at(&state, 1, 1), 27);
+        assert_eq!(state.cursor.line, 2);
+    }
+
+    #[test]
+    fn the_octave_keys_dont_move_a_midi_keyboard() {
+        let mut state = state();
+        state.cursor.edit_mode = true;
+        state.set_octave(4);
+        state.midi_note_on(36);
+        assert_eq!(note_at(&state, 0, 0), 1);
+    }
+
+    #[test]
+    fn a_midi_key_only_plays_outside_edit_mode() {
+        let mut state = state();
+        state.midi_note_on(60);
+        assert_eq!(note_at(&state, 0, 0), 0);
+        assert_eq!(state.cursor.line, 0);
+        // but it's held, to let go of
+        assert_eq!(state.midi_notes, [(60, 0)]);
+    }
+
+    #[test]
+    fn a_midi_key_writes_nothing_where_digits_go_or_off_the_block_editor() {
+        let mut state = state();
+        state.cursor.edit_mode = true;
+        state.cursor.column = 2;
+        state.midi_note_on(60);
+        assert_eq!(note_at(&state, 0, 0), 0);
+        state.cursor.column = 0;
+        state.set_modes(HeaderMode::Play, MainMode::Midi);
+        state.midi_note_on(60);
+        assert_eq!(note_at(&state, 0, 0), 0);
+        assert_eq!(state.cursor.line, 0);
+    }
+
+    #[test]
+    fn midi_keys_under_c_1_are_left_out() {
+        let mut state = state();
+        state.cursor.edit_mode = true;
+        state.midi_note_on(35);
+        state.midi_note_on(0);
+        assert_eq!(note_at(&state, 0, 0), 0);
+        assert!(state.midi_notes.is_empty());
+        assert_eq!(state.cursor.line, 0);
+    }
+
+    #[test]
+    fn letting_go_of_a_midi_key_forgets_the_note() {
+        let mut state = state();
+        state.cursor.track = 2;
+        state.midi_note_on(60);
+        state.midi_note_on(64);
+        state.midi_note_off(60);
+        assert_eq!(state.midi_notes, [(64, 2)]);
+        // one that isn't down, and one that's pressed again
+        state.midi_note_off(70);
+        state.midi_note_on(64);
+        assert_eq!(state.midi_notes, [(64, 2)]);
+        state.midi_note_off(64);
+        assert!(state.midi_notes.is_empty());
+    }
+
+    #[test]
+    fn the_track_a_note_was_played_on_is_the_one_let_go_of() {
+        let mut state = state();
+        state.cursor.edit_mode = true;
+        state.note_advance = NoteAdvance::TrackRight;
+        state.midi_note_on(60);
+        assert_eq!(state.cursor.track, 1);
+        assert_eq!(state.midi_notes, [(60, 0)]);
     }
 
     #[test]

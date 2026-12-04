@@ -26,6 +26,9 @@ pub struct Config {
     pub input: InputConfig,
     #[serde(default)]
     pub output: OutputConfig,
+    // left out until there's a port to write, so a file that never used MIDI stays as it was
+    #[serde(default, skip_serializing_if = "MidiConfig::is_empty")]
+    pub midi: MidiConfig,
     /// The screen filters in the order they run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<FilterConfig>,
@@ -118,6 +121,21 @@ pub struct OutputConfig {
     pub device: Option<String>,
     #[serde(default)]
     pub mono: bool,
+}
+
+/// The MIDI ports to use, by their ids. None means don't use one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+impl MidiConfig {
+    fn is_empty(&self) -> bool {
+        return self.input.is_none() && self.output.is_none();
+    }
 }
 
 /// What wgpu draws with. Auto tries Vulkan, Metal and DX12, then GL. wgpu 0.16's DX11 backend is
@@ -219,6 +237,7 @@ impl Default for Config {
             graphics: GraphicsBackend::Auto,
             input: InputConfig::default(),
             output: OutputConfig::default(),
+            midi: MidiConfig::default(),
             filters: Vec::new(),
         };
     }
@@ -324,6 +343,10 @@ mod tests {
                 device: Some("Headphones".to_owned()),
                 mono: true,
             },
+            midi: MidiConfig {
+                input: Some("Keyboard".to_owned()),
+                output: Some("Synth".to_owned()),
+            },
             filters: vec![FilterConfig {
                 kind: "vignette".to_owned(),
                 enabled: false,
@@ -335,6 +358,17 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         assert_eq!(error, None);
         assert_eq!(loaded, config);
+    }
+
+    #[test]
+    fn midi_is_left_out_until_there_is_a_port() {
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(!text.contains("midi"), "{text}");
+        let config: Config = toml::from_str("[midi]\ninput = \"Keyboard\"").unwrap();
+        assert_eq!(config.midi.input.as_deref(), Some("Keyboard"));
+        assert_eq!(config.midi.output, None);
+        let none: Config = toml::from_str("video = \"pal\"").unwrap();
+        assert_eq!(none.midi, MidiConfig::default());
     }
 
     #[test]

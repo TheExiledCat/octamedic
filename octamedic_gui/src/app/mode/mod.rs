@@ -12,7 +12,6 @@ pub enum HeaderMode {
     Volume,
     Transpose,
     Range,
-    Midi,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

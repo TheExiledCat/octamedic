@@ -33,6 +33,10 @@ hear = true
 device = "alsa:pulse"
 mono = false
 
+[midi]
+input = "24:0"
+output = "20:0"
+
 [[filters]]
 kind = "curvature"
 enabled = true
@@ -136,6 +140,15 @@ Set in the app with VOL's OUTPUT button.
 |---|---|---|
 | `device` | left out | The sound device to play through, by its system id. Leave it out for the system's default device. |
 | `mono` | `false` | Mixes the four channels to mono instead of the Amiga's hard left and right. |
+
+### `[midi]`
+
+Set in the app with the MIDI page's INPUT and MIDI ACTIVE buttons. The section is left out until you pick a port.
+
+| Key | Default | What it does |
+|---|---|---|
+| `input` | left out | The MIDI port a keyboard plays into the editor from, by the system's id for it. Leave it out for none. A port that isn't there when the app starts says so, and stays saved for when it's plugged in again. |
+| `output` | left out | The MIDI port to send to, by its id. Nothing is sent to it yet, so for now picking one only saves it. |
 
 ### `[[filters]]`
 

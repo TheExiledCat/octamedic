@@ -14,7 +14,7 @@ const DEFAULT_DEVICE: &str = "Default";
 // what INPUT's gain goes from and to, in decibels: down for a hot input, up for a quiet one
 const GAIN_RANGE: [f32; 2] = [-20.0, 30.0];
 // device names can be long, like ALSA's plugins
-const WIDTH: i32 = 560;
+pub(crate) const WIDTH: i32 = 560;
 // what fits in the dropdown at WIDTH
 const MAX_NAME_CHARS: usize = 50;
 const CUT: &str = "...";
@@ -108,7 +108,7 @@ fn picked_id(devices: &[AudioDevice], picked: usize) -> Option<String> {
         .map(|device| device.id.clone());
 }
 
-fn shortened(name: &str) -> String {
+pub(crate) fn shortened(name: &str) -> String {
     if name.chars().count() <= MAX_NAME_CHARS {
         return name.to_owned();
     }
