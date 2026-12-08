@@ -4,7 +4,7 @@ use rustuition::gadgets::dialog::{Checkbox, Cycle, Dropdown, NumberField};
 use crate::{
     app::{
         files::load_instrument::{CHANNELS, DEFAULT_CHANNEL},
-        state::AppState,
+        state::{AppState, PREVIEW_GAIN_RANGE},
     },
     framework::{event::Event, widgets::Dialog},
 };
@@ -37,6 +37,10 @@ fn output_dialog(state: &AppState, devices: Vec<AudioDevice>) -> Dialog {
     let mut dialog = devices_dialog("Output");
     let device = dialog.add_field(device_dropdown(&devices, chosen));
     let mono = dialog.add_field(Checkbox::new("Mix to mono").checked(state.mono()));
+    let [quietest, loudest] = PREVIEW_GAIN_RANGE;
+    let preview_field =
+        NumberField::new("Preview (dB):", quietest, loudest, 1.0).value(state.preview_gain());
+    let preview = dialog.add_field(preview_field);
     return dialog.on_submit(move |state, result| {
         let picked = *result.get(device);
         // left alone, a device that's missing from the list stays
@@ -46,6 +50,7 @@ fn output_dialog(state: &AppState, devices: Vec<AudioDevice>) -> Dialog {
             state.set_output_device(picked_id(&devices, picked));
         }
         state.set_mono(*result.get(mono));
+        state.set_preview_gain(*result.get(preview));
     });
 }
 

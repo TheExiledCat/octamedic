@@ -14,7 +14,9 @@ use rustuition::{
 
 use crate::{
     app::{
-        files::{Shortcut, browser::Browser, shortcuts::ShortcutKind},
+        files::{
+            Shortcut, browser::Browser, load_instrument::preview_file, shortcuts::ShortcutKind,
+        },
         fonts,
         main::list_scroller::{ListScroller, SCROLLER_WIDTH},
         state::AppState,
@@ -76,13 +78,16 @@ impl FileBrowser {
         ));
     }
 
-    fn click(&self, state: &mut AppState, pos: Point) -> bool {
+    fn click(&self, state: &mut AppState, pos: Point, button: MouseButton) -> bool {
         let Some((list, index)) = self.entry_under(pos) else {
             return false;
         };
         let lists = list_entries(&state.browser);
         if let Some(entry) = lists[list].get(index) {
-            entry.target.clone().click(state);
+            match button {
+                MouseButton::Left => entry.target.clone().click(state),
+                MouseButton::Right => entry.target.clone().preview(state),
+            }
         }
         return true;
     }
@@ -119,10 +124,7 @@ impl Gadget<AppState, Event> for FileBrowser {
             return true;
         }
         return match event.mouse() {
-            Some(MouseEvent::Down {
-                pos,
-                button: MouseButton::Left,
-            }) => self.click(state, pos),
+            Some(MouseEvent::Down { pos, button }) => self.click(state, pos, button),
             _ => false,
         };
     }
@@ -274,7 +276,9 @@ struct Entry {
 impl Entry {
     fn bytes(&self) -> Option<u64> {
         return match self.target {
-            ClickTarget::File { bytes, .. } => Some(bytes),
+            ClickTarget::File {
+                size_bytes: bytes, ..
+            } => Some(bytes),
             _ => None,
         };
     }
@@ -284,7 +288,7 @@ impl Entry {
 enum ClickTarget {
     Parent,
     Folder(String),
-    File { name: String, bytes: u64 },
+    File { name: String, size_bytes: u64 },
     Shortcut(PathBuf),
 }
 
@@ -297,6 +301,15 @@ impl ClickTarget {
             ClickTarget::File { name, .. } => state.browser.select_file(Some(name)),
             ClickTarget::Shortcut(path) => open_or_notify(state, &path),
         }
+    }
+    fn preview(self, state: &mut AppState) {
+        let current = state.browser.path().to_path_buf();
+        let ClickTarget::File { name, .. } = self else {
+            return;
+        };
+        let full_path = current.join(name);
+
+        preview_as_instrument(state, &full_path);
     }
 }
 
@@ -327,7 +340,7 @@ fn file_entries(browser: &Browser) -> Vec<Entry> {
         text: file.name.clone(),
         target: ClickTarget::File {
             name: file.name.clone(),
-            bytes: file.bytes,
+            size_bytes: file.bytes,
         },
     });
     return parent.into_iter().chain(folders).chain(files).collect();
@@ -355,6 +368,10 @@ fn render_entries(painter: &mut Painter, list: Rect, inside: Rect, entries: &[En
             painter.text(list.x + x, top, &entry.text, Pen::SHADOW);
         });
     }
+}
+
+fn preview_as_instrument(state: &mut AppState, file: &Path) {
+    preview_file(state, file);
 }
 
 #[cfg(test)]

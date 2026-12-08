@@ -1,6 +1,8 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
 };
 
 use crate::app::files::{self, Shortcut};
@@ -14,7 +16,13 @@ pub struct Browser {
     shortcuts: Vec<Shortcut>,
     selected_file: Option<String>,
     disk_space: Option<DiskSpace>,
+    // the rest of a folder that was too big to read at once, as it comes in
+    loading: Option<Receiver<FolderContents>>,
 }
+
+// a folder shows this many entries as soon as it's opened, and the rest are added as they're read
+const FIRST_BATCH: usize = 200;
+const LATER_BATCH: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskSpace {
@@ -54,15 +62,17 @@ struct FolderContents {
 impl Browser {
     pub fn new() -> Self {
         let path = files::get_projects_directory_root().unwrap_or_else(|| PathBuf::from("."));
-        let FolderContents { folders, files } = read_contents(&path).unwrap_or_default();
-        return Self {
-            disk_space: DiskSpace::of(&path),
-            path,
-            folders,
-            files,
+        let mut browser = Self {
+            path: path.clone(),
+            folders: Vec::new(),
+            files: Vec::new(),
             shortcuts: files::get_shortcuts(),
             selected_file: None,
+            disk_space: None,
+            loading: None,
         };
+        let _ = browser.open(path);
+        return browser;
     }
 
     pub fn path(&self) -> &Path {
@@ -93,15 +103,58 @@ impl Browser {
         self.selected_file = name;
     }
 
+    /// Shows the folder. A big one has its first entries now and the rest as [`Browser::poll`]
+    /// finds them.
     pub fn open(&mut self, path: impl Into<PathBuf>) -> io::Result<()> {
         let path = path.into();
-        let FolderContents { folders, files } = read_contents(&path)?;
+        let mut entries = fs::read_dir(&path)?;
+        let (mut first, exhausted) = read_batch(&mut entries, FIRST_BATCH);
+        first.sort();
         self.disk_space = DiskSpace::of(&path);
         self.path = path;
-        self.folders = folders;
-        self.files = files;
+        self.folders = first.folders;
+        self.files = first.files;
         self.selected_file = None;
+        self.loading = (!exhausted).then(|| read_the_rest(entries));
         return Ok(());
+    }
+
+    /// Adds what the folder's reading has found since the last time.
+    pub fn poll(&mut self) {
+        let Some(incoming) = self.loading.take() else {
+            return;
+        };
+        let mut arrived = false;
+        let mut done = false;
+        loop {
+            match incoming.try_recv() {
+                Ok(batch) => {
+                    self.folders.extend(batch.folders);
+                    self.files.extend(batch.files);
+                    arrived = true;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    done = true;
+                    break;
+                }
+            }
+        }
+        if arrived {
+            let mut all = FolderContents {
+                folders: std::mem::take(&mut self.folders),
+                files: std::mem::take(&mut self.files),
+            };
+            all.sort();
+            self.folders = all.folders;
+            self.files = all.files;
+        }
+        self.loading = (!done).then_some(incoming);
+    }
+
+    /// Whether the folder still has entries to come.
+    pub fn is_loading(&self) -> bool {
+        return self.loading.is_some();
     }
 
     pub fn add_shortcut(&mut self, shortcut: Shortcut) {
@@ -158,10 +211,24 @@ impl Browser {
     }
 }
 
-// fs::metadata follows links, so a link to a folder is listed as a folder
-fn read_contents(path: &Path) -> io::Result<FolderContents> {
+impl FolderContents {
+    fn sort(&mut self) {
+        self.folders.sort_by_cached_key(|name| name.to_lowercase());
+        self.files
+            .sort_by_cached_key(|file| file.name.to_lowercase());
+    }
+}
+
+// up to `count` entries, and whether that was all of them. fs::metadata follows links, so a link
+// to a folder is listed as a folder
+fn read_batch(entries: &mut fs::ReadDir, count: usize) -> (FolderContents, bool) {
     let mut contents = FolderContents::default();
-    for entry in fs::read_dir(path)?.filter_map(Result::ok) {
+    let mut read = 0;
+    for entry in entries.by_ref().take(count) {
+        read += 1;
+        let Ok(entry) = entry else {
+            continue;
+        };
         let Ok(metadata) = fs::metadata(entry.path()) else {
             continue;
         };
@@ -173,9 +240,21 @@ fn read_contents(path: &Path) -> io::Result<FolderContents> {
             contents.files.push(FileEntry { name, bytes });
         }
     }
-    contents.folders.sort_by_key(|name| name.to_lowercase());
-    contents.files.sort_by_key(|file| file.name.to_lowercase());
-    return Ok(contents);
+    return (contents, read < count);
+}
+
+// reads on its own thread, which stops when the browser stops listening
+fn read_the_rest(mut entries: fs::ReadDir) -> Receiver<FolderContents> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        loop {
+            let (batch, exhausted) = read_batch(&mut entries, LATER_BATCH);
+            if sender.send(batch).is_err() || exhausted {
+                return;
+            }
+        }
+    });
+    return receiver;
 }
 
 #[cfg(test)]
@@ -228,6 +307,60 @@ mod tests {
             browser.files(),
             [file("Intro.mmd0", 0), file("tune.mmd1", 1843)]
         );
+    }
+
+    #[test]
+    fn a_big_folder_shows_its_start_and_fills_in() {
+        let temp = TempFolder::new("big");
+        let total = FIRST_BATCH * 3 + 7;
+        for number in 0..total {
+            fs::write(temp.0.join(format!("sample{number:04}")), [0; 4]).unwrap();
+        }
+        let mut browser = Browser::new();
+        browser.open(&temp.0).unwrap();
+        assert_eq!(browser.files().len(), FIRST_BATCH);
+        assert!(browser.is_loading());
+        let started = std::time::Instant::now();
+        while browser.is_loading() {
+            assert!(started.elapsed().as_secs() < 10, "never finished");
+            browser.poll();
+            thread::yield_now();
+        }
+        let names: Vec<&str> = browser
+            .files()
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names.len(), total);
+        assert_eq!(names, sorted);
+    }
+
+    #[test]
+    fn a_small_folder_is_all_there_at_once() {
+        let temp = TempFolder::new("small");
+        fs::write(temp.0.join("one"), []).unwrap();
+        let mut browser = Browser::new();
+        browser.open(&temp.0).unwrap();
+        assert!(!browser.is_loading());
+        assert_eq!(browser.files().len(), 1);
+    }
+
+    #[test]
+    fn opening_another_folder_drops_the_one_still_loading() {
+        let big = TempFolder::new("dropped-big");
+        for number in 0..FIRST_BATCH * 2 {
+            fs::write(big.0.join(format!("f{number}")), []).unwrap();
+        }
+        let small = TempFolder::new("dropped-small");
+        let mut browser = Browser::new();
+        browser.open(&big.0).unwrap();
+        assert!(browser.is_loading());
+        browser.open(&small.0).unwrap();
+        assert!(!browser.is_loading());
+        browser.poll();
+        assert!(browser.files().is_empty());
     }
 
     #[test]

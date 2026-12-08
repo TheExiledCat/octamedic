@@ -49,6 +49,16 @@ does with a file it doesn't recognize, so it goes last. The MP3 frame header che
 field (sync bits, version, layer, bitrate and sample rate index) so raw data that happens to start
 with the sync bits still loads as raw.
 
+`InstrumentLoader::preview` makes the instrument a file would load as, to hear it without loading
+it. It uses the settings the dialog starts with (downsampled to C-3, channels mixed) for the
+formats that ask, and `preview_instrument` picks the loader the same way loading does, so a file
+nothing recognizes previews as raw.
+
+The file browser decodes previews on a worker thread (`files/preview.rs`), so a big file doesn't
+stop the screen, and it plays when it's ready. Only the last file asked for is answered, and files
+over 128 MiB aren't previewed. A folder with more than 200 entries shows its first 200 at once and
+the rest as they're read, on a thread of its own.
+
 A loader only decodes the file into a `DecodedSample` (`octamedic_core/src/import/sample.rs`):
 its rate, bit depth if it has one, one list per channel from -1.0 to 1.0, and loop points if the
 format stores them. WAV, FLAC and MP3 decode through `symphonia` (`import/decode.rs`).

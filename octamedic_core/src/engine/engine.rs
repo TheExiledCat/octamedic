@@ -80,6 +80,7 @@ pub struct OctamedicEngine {
     volumes_hex: bool,
     // listener's volume, not saved with the song
     output_volume: u8,
+    preview_volume: u8,
     mono: bool,
     muted_tracks: [bool; SONG_TRACKS],
 
@@ -138,6 +139,7 @@ impl OctamedicEngine {
             global_transpose: 0,
             volumes_hex: false,
             output_volume: MAX_INSTRUMENT_VOLUME,
+            preview_volume: MAX_INSTRUMENT_VOLUME,
             mono: false,
             muted_tracks: [false; SONG_TRACKS],
             mode: PlayMode::Paused,
@@ -239,6 +241,9 @@ impl OctamedicEngine {
                 self.output_volume = volume.min(MAX_INSTRUMENT_VOLUME)
             }
             EngineCommand::SetMono(mono) => self.mono = mono,
+            EngineCommand::SetPreviewVolume(volume) => {
+                self.preview_volume = volume.min(MAX_INSTRUMENT_VOLUME)
+            }
             EngineCommand::PlayNote {
                 track,
                 note,
@@ -251,7 +256,7 @@ impl OctamedicEngine {
             EngineCommand::ReleaseNote { track } => self.release(track),
             EngineCommand::Preview(Some((sample, note))) => {
                 let played = sample_note(note.value, 0, 0, sample.octaves);
-                self.trigger(PREVIEW_CHANNEL, sample, played, MAX_INSTRUMENT_VOLUME);
+                self.trigger(PREVIEW_CHANNEL, sample, played, self.preview_volume);
                 self.voices[PREVIEW_CHANNEL] = None;
             }
             EngineCommand::Preview(None) => self.release(PREVIEW_CHANNEL),
@@ -1310,6 +1315,43 @@ mod tests {
         assert!(left > 0.0);
         assert_eq!(right, 0.0);
         assert_eq!(mono, [left / 2.0; 2]);
+    }
+
+    #[test]
+    fn previews_play_at_the_preview_volume() {
+        let preview_writes = |volume: Option<u8>| {
+            let (mut engine, commands, recorder) = recording_engine();
+            if let Some(volume) = volume {
+                commands
+                    .send(EngineCommand::SetPreviewVolume(volume))
+                    .unwrap();
+            }
+            let sample = Arc::new(OctamedicSample {
+                data: vec![1, 2, 3, 4],
+                repeat: None,
+                octaves: SampleOctaves::One,
+            });
+            commands
+                .send(EngineCommand::Preview(Some((
+                    sample,
+                    OctamedicNote { value: 13 },
+                ))))
+                .unwrap();
+            run(&mut engine, 1);
+            return channel_writes(&recorder, PREVIEW_CHANNEL);
+        };
+        let volumes = |writes: Vec<PaulaWrite>| {
+            writes
+                .into_iter()
+                .filter_map(|write| match write {
+                    PaulaWrite::Volume(volume) => Some(volume),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(volumes(preview_writes(None)), [64]);
+        assert_eq!(volumes(preview_writes(Some(20))), [20]);
+        assert_eq!(volumes(preview_writes(Some(200))), [64]);
     }
 
     #[test]

@@ -66,6 +66,7 @@ pub enum EngineCommand {
     },
     SetMasterVolume(u8),
     SetOutputVolume(u8),
+    SetPreviewVolume(u8),
     /// Mixes the left and right sides together, for one speaker.
     SetMono(bool),
     SetGlobalTranspose(i8),
@@ -416,6 +417,10 @@ impl EngineHandle {
     // listener volume, 0-64, survives loading another song
     pub fn set_output_volume(&self, volume: u8) {
         self.send(EngineCommand::SetOutputVolume(volume));
+    }
+
+    pub fn set_preview_volume(&self, volume: u8) {
+        self.send(EngineCommand::SetPreviewVolume(volume));
     }
 
     pub fn set_mono(&self, mono: bool) {
