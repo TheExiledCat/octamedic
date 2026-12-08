@@ -36,7 +36,7 @@ use crate::{
         clipboard::Clipboard,
         config::Config,
         cursor::EditCursor,
-        files::browser::Browser,
+        files::{browser::Browser, load_instrument::play_decoded_preview, preview::PreviewWorker},
         history::History,
         keypad::KeypadMap,
         mode::{HeaderMode, MainMode},
@@ -247,6 +247,7 @@ pub struct AppState {
     pub typing: bool,
     // the application config, saved between runs
     config: Config,
+    pub preview_worker: PreviewWorker,
     // true when config has been modified, flushed by save_config in update
     config_changed: bool,
     // where config is saved when it changes. None in tests
@@ -286,6 +287,14 @@ pub struct AppState {
 }
 
 pub const PREVIEW_GAIN_RANGE: [f32; 2] = [-40.0, 0.0];
+
+// a config file can say anything, a number that isn't one is the loudest
+fn within_preview_range(gain: f32) -> f32 {
+    if gain.is_nan() {
+        return PREVIEW_GAIN_RANGE[1];
+    }
+    return gain.clamp(PREVIEW_GAIN_RANGE[0], PREVIEW_GAIN_RANGE[1]);
+}
 
 fn preview_volume(gain: f32) -> u8 {
     let volume = MAX_INSTRUMENT_VOLUME as f32 * 10f32.powf(gain / 20.0);
@@ -354,6 +363,7 @@ impl AppState {
             mouse_mods: KeyMods::NONE,
             typing: false,
             config,
+            preview_worker: PreviewWorker::default(),
             config_changed: false,
             config_path,
             right_button_held: false,
@@ -396,6 +406,8 @@ impl AppState {
 
     pub fn update(&mut self) {
         self.flush_config();
+        self.browser.poll();
+        play_decoded_preview(self);
         if let Some(start) = self.playback_start_time {
             if self.is_playing() {
                 self.time = start.elapsed();
@@ -882,7 +894,7 @@ impl AppState {
         }
         self.engine.set_mono(self.config.output.mono);
         self.engine
-            .set_preview_volume(preview_volume(self.config.output.preview_gain));
+            .set_preview_volume(preview_volume(self.preview_gain()));
         self.engine_active_instrument = None;
         return Ok(());
     }
@@ -937,11 +949,11 @@ impl AppState {
     }
 
     pub fn preview_gain(&self) -> f32 {
-        return self.config.output.preview_gain;
+        return within_preview_range(self.config.output.preview_gain);
     }
 
     pub fn set_preview_gain(&mut self, gain: f32) {
-        let gain = gain.clamp(PREVIEW_GAIN_RANGE[0], PREVIEW_GAIN_RANGE[1]);
+        let gain = within_preview_range(gain);
         if gain != self.config.output.preview_gain {
             self.config_mut().output.preview_gain = gain;
         }
@@ -2134,6 +2146,18 @@ mod tests {
         assert_eq!(state.preview_gain(), 0.0);
         state.set_preview_gain(-100.0);
         assert_eq!(state.preview_gain(), -40.0);
+    }
+
+    #[test]
+    fn a_preview_gain_from_the_config_file_is_kept_in_range() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        for (written, shown) in [(-100.0, -40.0), (12.0, 0.0), (f32::NAN, 0.0)] {
+            state.config_mut().output.preview_gain = written;
+            assert_eq!(state.preview_gain(), shown);
+        }
+        // and a number that isn't one isn't written back
+        state.set_preview_gain(f32::NAN);
+        assert_eq!(state.config().output.preview_gain, 0.0);
     }
 
     #[test]

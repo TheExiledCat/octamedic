@@ -56,26 +56,25 @@ pub fn default_import_settings(state: &AppState) -> ImportSettings {
     };
 }
 
-pub fn preview_instrument(
-    state: &AppState,
+pub fn preview_bytes(
     bytes: &[u8],
+    settings: ImportSettings,
 ) -> Result<OctamedicInstrument, InstrumentLoadError> {
-    return octamedic_core::import::preview_instrument(
-        bytes,
-        LOADERS,
-        default_import_settings(state),
-    );
+    return octamedic_core::import::preview_instrument(bytes, LOADERS, settings);
 }
 
-/// Plays the file as the dialog would start out loading it, without loading it.
+/// Starts decoding the file to play it as the dialog would start out loading it, without loading
+/// it. [`play_decoded_preview`] plays it when it's ready.
 pub fn preview_file(state: &mut AppState, path: &Path) {
-    let Ok(bytes) = fs::read(path) else {
-        state.notify("Can't read file");
-        return;
-    };
-    match preview_instrument(state, &bytes) {
-        Ok(instrument) => state.preview(&instrument, NOTES[DEFAULT_NOTE].1),
-        Err(error) => state.notify(error.to_string()),
+    let settings = default_import_settings(state);
+    state.preview_worker.request(path.to_path_buf(), settings);
+}
+
+pub fn play_decoded_preview(state: &mut AppState) {
+    match state.preview_worker.finished() {
+        Some(Ok(instrument)) => state.preview(&instrument, NOTES[DEFAULT_NOTE].1),
+        Some(Err(error)) => state.notify(error),
+        None => {}
     }
 }
 
@@ -456,10 +455,21 @@ mod tests {
         return AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
     }
 
+    // lets the worker finish and plays what it made, like the app's frames do
+    fn wait_for_preview(state: &mut AppState) {
+        let started = std::time::Instant::now();
+        while !state.preview_worker.is_idle() {
+            assert!(started.elapsed().as_secs() < 10, "never decoded");
+            play_decoded_preview(state);
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn previewing_a_file_loads_nothing() {
         let (mut state, folder) = state_with_file("PREVIEWED", &wav(1, 8000, 100));
         preview_file(&mut state, &folder.join("PREVIEWED"));
+        wait_for_preview(&mut state);
         let _ = fs::remove_dir_all(&folder);
         assert!(state.notification.is_none());
         assert!(state.song().instruments[0].is_none());
@@ -470,6 +480,7 @@ mod tests {
     fn previewing_a_file_that_isnt_there_says_so() {
         let mut state = state_without_files();
         preview_file(&mut state, Path::new("/no/such/file"));
+        wait_for_preview(&mut state);
         assert_eq!(state.notification.as_deref(), Some("Can't read file"));
     }
 
@@ -477,6 +488,7 @@ mod tests {
     fn a_sound_with_nothing_in_it_says_so() {
         let (mut state, folder) = state_with_file("silent.wav", &wav(1, 8000, 0));
         preview_file(&mut state, &folder.join("silent.wav"));
+        wait_for_preview(&mut state);
         let _ = fs::remove_dir_all(&folder);
         assert!(state.notification.is_some());
     }
@@ -493,7 +505,8 @@ mod tests {
     #[test]
     fn a_file_nothing_recognizes_previews_as_raw() {
         let state = state_without_files();
-        let instrument = preview_instrument(&state, &[0x10, 0x20, 0x30]).unwrap();
+        let instrument =
+            preview_bytes(&[0x10, 0x20, 0x30], default_import_settings(&state)).unwrap();
         assert_eq!(instrument.sample().unwrap().data, [16, 32, 48]);
     }
 
@@ -502,7 +515,8 @@ mod tests {
         let state = state_without_files();
         let rate = note_rate(&state, 25);
         // twice the rate it's downsampled to
-        let instrument = preview_instrument(&state, &wav(1, rate * 2, 400)).unwrap();
+        let instrument =
+            preview_bytes(&wav(1, rate * 2, 400), default_import_settings(&state)).unwrap();
         assert_eq!(instrument.sample().unwrap().data.len(), 200);
     }
 

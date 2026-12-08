@@ -3,6 +3,7 @@
 
 pub mod browser;
 pub mod load_instrument;
+pub mod preview;
 pub mod shortcuts;
 
 use std::{
