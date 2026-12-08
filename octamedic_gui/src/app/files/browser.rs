@@ -59,6 +59,8 @@ struct FolderContents {
     files: Vec<FileEntry>,
 }
 
+const READ_ERROR: &str = "Can't read the folder";
+
 impl Browser {
     pub fn new() -> Self {
         let path = files::get_projects_directory_root().unwrap_or_else(|| PathBuf::from("."));
@@ -119,8 +121,7 @@ impl Browser {
         return Ok(());
     }
 
-    /// Makes an empty folder with this name inside the current one, and shows it. The error is
-    /// what to tell the user.
+    /// Makes an empty folder in the current one. The error is what to tell the user.
     pub fn create_folder(&mut self, name: &str) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
@@ -139,7 +140,7 @@ impl Browser {
         return self.show_again();
     }
 
-    /// Deletes a file of the current folder, and shows the folder without it.
+    /// Deletes a file of the current folder.
     pub fn delete_file(&mut self, name: &str) -> Result<(), String> {
         if name.is_empty() || name.contains(['/', '\\']) {
             return Err("Can't delete that".to_owned());
@@ -148,30 +149,26 @@ impl Browser {
         return self.show_again();
     }
 
-    /// Deletes the current folder with everything in it, and shows the one above it. Not the top
-    /// folder of a drive, which has none.
+    /// Deletes the current folder with everything in it and opens the one above.
     pub fn delete_folder(&mut self) -> Result<(), String> {
         let Some(parent) = self.path.parent().map(Path::to_path_buf) else {
             return Err("Can't delete the top folder".to_owned());
         };
         fs::remove_dir_all(&self.path).map_err(|_| "Can't delete the folder".to_owned())?;
-        return self
-            .open(parent)
-            .map_err(|_| "Can't read the folder".to_owned());
+        return self.open(parent).map_err(|_| READ_ERROR.to_owned());
     }
 
-    /// Whether the current folder has nothing in it.
     pub fn is_empty(&self) -> bool {
         return fs::read_dir(&self.path).is_ok_and(|mut entries| entries.next().is_none());
     }
 
-    // the same folder again, with the file that was selected still selected if it's there
+    // reopens the folder, keeping the selected file if it's still there
     fn show_again(&mut self) -> Result<(), String> {
         let selected = self.selected_file.take();
         let shown = self.open(self.path.clone());
         self.selected_file =
             selected.filter(|name| self.files.iter().any(|file| &file.name == name));
-        return shown.map_err(|_| "Can't read the folder".to_owned());
+        return shown.map_err(|_| READ_ERROR.to_owned());
     }
 
     /// Adds what the folder's reading has found since the last time.

@@ -18,7 +18,7 @@ use crate::{
             Shortcut, browser::Browser, load_instrument::preview_file, shortcuts::ShortcutKind,
         },
         fonts,
-        header::labels::{Picture, wide_picture},
+        header::labels::{Picture, picture},
         main::list_scroller::{ListScroller, SCROLLER_WIDTH},
         state::AppState,
     },
@@ -45,41 +45,45 @@ const SIZE_RIGHT_MARGIN: i32 = 2;
 const PARENT_ENTRY: &str = "(dir) / Parent Dir";
 const FOLDER_PREFIX: &str = "(dir) ";
 const EDIT_SHORTCUTS: &str = "EDIT SHORTCUTS";
-// above the file list, at its right end, in line with the disk space text. from the right: new
-// folder, delete file and delete folder, with room between them
+// in the strip above the file list, ending at its right edge
 const NEW_BUTTON: Rect = Rect::new(406, 1, 28, 10);
 const DELETE_FILE_BUTTON: Rect = Rect::new(374, 1, 28, 10);
 const DELETE_FOLDER_BUTTON: Rect = Rect::new(332, 1, 38, 10);
 
-// a button's frame leaves 8 lines, from 1 down, and 2 pixels each side. the pictures are 6 lines,
-// with a line of room above and below. every pixel is drawn
-// two wide, since the screen's are twice as tall as they are wide
+// 6 lines in a button that has 8 inside its frame, every pixel two wide for the tall screen pixels
 static NEW_FOLDER_ICON: Picture = Picture {
     at: [8, 2],
-    rows: &["..##..", "..##..", "######", "######", "..##..", "..##.."],
+    rows: &[
+        "....####....",
+        "....####....",
+        "############",
+        "############",
+        "....####....",
+        "....####....",
+    ],
 };
 
 static DELETE_FILE_ICON: Picture = Picture {
     at: [5, 2],
     rows: &[
-        "...###...",
-        "#########",
-        ".#.#.#.#.",
-        ".#.#.#.#.",
-        ".#.#.#.#.",
-        ".#######.",
+        "......######......",
+        "##################",
+        "..##..##..##..##..",
+        "..##..##..##..##..",
+        "..##..##..##..##..",
+        "..##############..",
     ],
 };
 
 static DELETE_FOLDER_ICON: Picture = Picture {
     at: [3, 2],
     rows: &[
-        "...###..........",
-        "#########.......",
-        ".#.#.#.#..##....",
-        ".#.#.#.#..######",
-        ".#.#.#.#..#....#",
-        ".#######..######",
+        "......######....................",
+        "##################..............",
+        "..##..##..##..##....####........",
+        "..##..##..##..##....############",
+        "..##..##..##..##....##........##",
+        "..##############....############",
     ],
 };
 // so a long list's handle can still be grabbed
@@ -107,11 +111,11 @@ impl FileBrowser {
             scrolled_folder: None,
             list_areas: [Rect::default(); 2],
             add_shortcut: Button::new(EDIT_SHORTCUTS).font(fonts::LABEL),
-            new_folder: Button::new(wide_picture(&NEW_FOLDER_ICON))
+            new_folder: Button::new(picture(&NEW_FOLDER_ICON))
                 .on_click(|state, _| open_new_folder_dialog(state)),
-            delete_file: Button::new(wide_picture(&DELETE_FILE_ICON))
+            delete_file: Button::new(picture(&DELETE_FILE_ICON))
                 .on_click(|state, _| open_delete_file_dialog(state)),
-            delete_folder: Button::new(wide_picture(&DELETE_FOLDER_ICON))
+            delete_folder: Button::new(picture(&DELETE_FOLDER_ICON))
                 .on_click(|state, _| open_delete_folder_dialog(state)),
         };
     }
@@ -205,9 +209,7 @@ impl Gadget<AppState, Event> for FileBrowser {
             scroller.lines_that_fit = (inside.h / CHAR_HEIGHT) as usize;
             scroller.list_area = list;
             let shown = &entries[scroller.first_visible_entry.min(entries.len())..];
-            let selected = (index == FILES)
-                .then(|| state.browser.selected_file())
-                .flatten();
+            let selected = state.browser.selected_file().filter(|_| index == FILES);
             render_entries(painter, list, inside, shown, selected);
             let scroller_area = Rect::new(list.right(), list.y, SCROLLER_WIDTH, height);
             scroller.render(state, scroller_area, entries.len(), painter);
@@ -300,16 +302,14 @@ fn open_new_folder_dialog(state: &mut AppState) {
     state.open_dialog(dialog);
 }
 
-// a dialog's text doesn't wrap, and its default width fits 37 letters, the 38th is cut off. a name that's longer is cut
-// short, with room left for a question mark
-const DIALOG_LINE: usize = 37;
+// dialog text doesn't wrap: what fits on a line, with room for the question mark
+const MAX_NAME_CHARS: usize = 36;
 
 fn fit_line(name: &str) -> String {
-    let room = DIALOG_LINE - 1;
-    if name.chars().count() <= room {
+    if name.chars().count() <= MAX_NAME_CHARS {
         return name.to_owned();
     }
-    let kept: String = name.chars().take(room - 3).collect();
+    let kept: String = name.chars().take(MAX_NAME_CHARS - 3).collect();
     return kept + "...";
 }
 
@@ -467,7 +467,6 @@ fn file_entries(browser: &Browser) -> Vec<Entry> {
 }
 
 // a long name is cut off a char before its size
-// the selected file is drawn inverted
 fn render_entries(
     painter: &mut Painter,
     list: Rect,
@@ -660,7 +659,6 @@ mod tests {
         let [files_x, files_width] = FILE_LIST;
         assert_eq!(NEW_BUTTON.right(), files_x + files_width);
         assert!(NEW_BUTTON.right() < SHORTCUT_LIST[0]);
-        // clear of the disk space text, which starts at the left
         let [usage_x, _] = DISK_USAGE;
         let usage_width = text_width(&"Disk 100 % full (999.9 GiB free)");
         assert!(usage_x + usage_width < DELETE_FOLDER_BUTTON.x);
@@ -674,15 +672,12 @@ mod tests {
             (NEW_BUTTON, &NEW_FOLDER_ICON),
         ];
         for pair in buttons.windows(2) {
-            // a gap between them, in order
             assert!(pair[0].0.right() < pair[1].0.x);
         }
         for (button, icon) in buttons {
-            let width = 2 * icon.rows[0].len() as i32;
-            assert!(icon.rows.iter().all(|row| 2 * row.len() as i32 == width));
-            // the frame takes 2 pixels each side and one line top and bottom
+            let width = icon.rows[0].len() as i32;
+            assert!(icon.rows.iter().all(|row| row.len() as i32 == width));
             assert!(icon.at[0] >= 2 && icon.at[0] + width <= button.w - 2);
-            // a line of room above and below, inside the frame
             assert!(icon.at[1] >= 2 && icon.at[1] + icon.rows.len() as i32 <= button.h - 2);
         }
     }
@@ -697,7 +692,6 @@ mod tests {
         let mut dialogs = state.take_pending_dialogs();
         assert_eq!(dialogs.len(), 1);
         let mut dialog = dialogs.remove(0);
-        // nothing typed
         let enter = Event::Key {
             key: ggez::input::keyboard::KeyCode::Return,
             mods: ggez::input::keyboard::KeyMods::NONE,
@@ -747,7 +741,6 @@ mod tests {
             browser.render(state, SCREEN_AREA, &mut painter);
             return screen.clone();
         };
-        // parent, a, b. a spot in each row left of the name, inside the list
         let spot = |line: i32| {
             let x = FILE_LIST[0] + 1 + 1;
             let y = SCREEN_AREA.y + LISTS_TOP + ENTRY_OFFSET[1] + line * CHAR_HEIGHT + 1;
@@ -759,12 +752,10 @@ mod tests {
         let _ = fs::remove_dir_all(&temp);
         let (x, y) = spot(2);
         assert_ne!(before.pixel(x, y), after.pixel(x, y));
-        // and only that one
         for line in [0, 1] {
             let (x, y) = spot(line);
             assert_eq!(before.pixel(x, y), after.pixel(x, y));
         }
-        // the whole row, to its right end
         let end = FILE_LIST[0] + FILE_LIST[1] - 6;
         assert_eq!(after.pixel(end, y), after.pixel(x, y));
     }
@@ -774,13 +765,11 @@ mod tests {
         assert_eq!(fit_line("kick"), "kick");
         let long = "x".repeat(100);
         let fitted = fit_line(&long);
-        assert!(fitted.chars().count() < DIALOG_LINE);
+        assert!(fitted.chars().count() <= MAX_NAME_CHARS);
         assert!(fitted.ends_with("..."));
-        // exactly what fits stays whole
-        let exact = "y".repeat(DIALOG_LINE - 1);
+        let exact = "y".repeat(MAX_NAME_CHARS);
         assert_eq!(fit_line(&exact), exact);
-        // a line leaves a letter's room inside the dialog's 320 wide window and its padding
-        assert!((DIALOG_LINE as i32 + 1) * CHAR_WIDTH + 2 * 8 <= 320);
+        assert!((MAX_NAME_CHARS as i32 + 1) * CHAR_WIDTH + 2 * 8 <= 320);
     }
 
     #[test]
@@ -792,7 +781,6 @@ mod tests {
         fs::write(temp.join("gone"), []).unwrap();
         state.browser.open(&temp).unwrap();
         let mut browser = FileBrowser::new();
-        // nothing selected
         click_button(&mut browser, &mut state, DELETE_FILE_BUTTON);
         assert!(state.take_pending_dialogs().is_empty());
         assert_eq!(
@@ -803,7 +791,6 @@ mod tests {
         click_button(&mut browser, &mut state, DELETE_FILE_BUTTON);
         let mut dialog = state.take_pending_dialogs().remove(0);
         assert!(temp.join("gone").exists());
-        // cancelling leaves it
         press(&mut dialog, &mut state, KeyCode::Escape);
         assert!(temp.join("gone").exists());
         click_button(&mut browser, &mut state, DELETE_FILE_BUTTON);
