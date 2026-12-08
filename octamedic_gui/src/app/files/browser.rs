@@ -59,6 +59,8 @@ struct FolderContents {
     files: Vec<FileEntry>,
 }
 
+const READ_ERROR: &str = "Can't read the folder";
+
 impl Browser {
     pub fn new() -> Self {
         let path = files::get_projects_directory_root().unwrap_or_else(|| PathBuf::from("."));
@@ -117,6 +119,56 @@ impl Browser {
         self.selected_file = None;
         self.loading = (!exhausted).then(|| read_the_rest(entries));
         return Ok(());
+    }
+
+    /// Makes an empty folder in the current one. The error is what to tell the user.
+    pub fn create_folder(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a name".to_owned());
+        }
+        if name == "." || name == ".." || name.contains(['/', '\\']) {
+            return Err("A name can't have slashes in it".to_owned());
+        }
+        match fs::create_dir(self.path.join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err("That already exists".to_owned());
+            }
+            Err(_) => return Err("Can't make the folder".to_owned()),
+        }
+        return self.show_again();
+    }
+
+    /// Deletes a file of the current folder.
+    pub fn delete_file(&mut self, name: &str) -> Result<(), String> {
+        if name.is_empty() || name.contains(['/', '\\']) {
+            return Err("Can't delete that".to_owned());
+        }
+        fs::remove_file(self.path.join(name)).map_err(|_| "Can't delete the file".to_owned())?;
+        return self.show_again();
+    }
+
+    /// Deletes the current folder with everything in it and opens the one above.
+    pub fn delete_folder(&mut self) -> Result<(), String> {
+        let Some(parent) = self.path.parent().map(Path::to_path_buf) else {
+            return Err("Can't delete the top folder".to_owned());
+        };
+        fs::remove_dir_all(&self.path).map_err(|_| "Can't delete the folder".to_owned())?;
+        return self.open(parent).map_err(|_| READ_ERROR.to_owned());
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return fs::read_dir(&self.path).is_ok_and(|mut entries| entries.next().is_none());
+    }
+
+    // reopens the folder, keeping the selected file if it's still there
+    fn show_again(&mut self) -> Result<(), String> {
+        let selected = self.selected_file.take();
+        let shown = self.open(self.path.clone());
+        self.selected_file =
+            selected.filter(|name| self.files.iter().any(|file| &file.name == name));
+        return shown.map_err(|_| READ_ERROR.to_owned());
     }
 
     /// Adds what the folder's reading has found since the last time.
@@ -335,6 +387,77 @@ mod tests {
         sorted.sort();
         assert_eq!(names.len(), total);
         assert_eq!(names, sorted);
+    }
+
+    #[test]
+    fn a_new_folder_is_made_and_shown() {
+        let temp = TempFolder::new("create");
+        fs::write(temp.0.join("keep.mmd1"), []).unwrap();
+        let mut browser = Browser::new();
+        browser.open(&temp.0).unwrap();
+        browser.select_file(Some("keep.mmd1".to_owned()));
+        assert_eq!(browser.create_folder("  Drums "), Ok(()));
+        assert!(temp.0.join("Drums").is_dir());
+        assert_eq!(browser.folders(), ["Drums"]);
+        assert_eq!(browser.selected_file(), Some("keep.mmd1"));
+    }
+
+    #[test]
+    fn a_new_folder_needs_a_name_that_is_new_and_plain() {
+        let temp = TempFolder::new("create-bad");
+        fs::create_dir(temp.0.join("taken")).unwrap();
+        let mut browser = Browser::new();
+        browser.open(&temp.0).unwrap();
+        assert_eq!(browser.create_folder("   "), Err("Enter a name".to_owned()));
+        for name in ["a/b", "..", ".", "a\\b"] {
+            assert!(browser.create_folder(name).is_err(), "{name}");
+        }
+        assert_eq!(
+            browser.create_folder("taken"),
+            Err("That already exists".to_owned())
+        );
+        assert_eq!(browser.folders(), ["taken"]);
+        assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_is_deleted_and_the_list_follows() {
+        let temp = TempFolder::new("delete-file");
+        fs::write(temp.0.join("a"), []).unwrap();
+        fs::write(temp.0.join("b"), []).unwrap();
+        let mut browser = Browser::new();
+        browser.open(&temp.0).unwrap();
+        browser.select_file(Some("a".to_owned()));
+        assert_eq!(browser.delete_file("a"), Ok(()));
+        assert!(!temp.0.join("a").exists());
+        assert_eq!(browser.files().len(), 1);
+        assert_eq!(browser.selected_file(), None);
+        assert!(browser.delete_file("a").is_err());
+        assert!(browser.delete_file("../a").is_err());
+        assert!(browser.delete_file("").is_err());
+    }
+
+    #[test]
+    fn deleting_a_folder_takes_what_is_in_it_and_goes_up() {
+        let temp = TempFolder::new("delete-folder");
+        let inner = temp.0.join("inner");
+        fs::create_dir_all(inner.join("deeper")).unwrap();
+        fs::write(inner.join("deeper").join("file"), [1]).unwrap();
+        let mut browser = Browser::new();
+        browser.open(&inner).unwrap();
+        assert!(!browser.is_empty());
+        assert_eq!(browser.delete_folder(), Ok(()));
+        assert!(!inner.exists());
+        assert_eq!(browser.path(), temp.0);
+        assert!(browser.folders().is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_top_folder_cant_be_deleted() {
+        let mut browser = Browser::new();
+        browser.open("/").unwrap();
+        assert!(browser.delete_folder().is_err());
     }
 
     #[test]
