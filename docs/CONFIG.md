@@ -136,6 +136,7 @@ Set in the app with VOL's OUTPUT button.
 |---|---|---|
 | `device` | left out | The sound device to play through, by its system id. Leave it out for the system's default device. |
 | `mono` | `false` | Mixes the four channels to mono instead of the Amiga's hard left and right. |
+| `preview_gain` | `0.0` | How loud previews play (right-clicking a file in the browser, and the Preview button of the load dialog), in decibels down from the full volume, from -40 to 0. |
 
 ### `[[filters]]`
 

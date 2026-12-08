@@ -1,4 +1,4 @@
-use std::{fs, rc::Rc};
+use std::{fs, path::Path, rc::Rc};
 
 use ggez::input::keyboard::KeyMods;
 use octamedic_core::{
@@ -6,7 +6,7 @@ use octamedic_core::{
     data::instrument::{OctamedicInstrument, OctamedicSample},
     engine::period::note_period,
     import::{
-        Decoded, InstrumentLoader, find_loader,
+        Decoded, InstrumentLoadError, InstrumentLoader, find_loader,
         flac::FlacLoader,
         iff::IffLoader,
         instrument_name,
@@ -45,6 +45,39 @@ pub const CHANNELS: [(&str, SampleChannel); 3] = [
     ("Mixed", SampleChannel::Mixed),
 ];
 pub const DEFAULT_CHANNEL: usize = 2;
+
+/// What the import dialog starts with.
+pub fn default_import_settings(state: &AppState) -> ImportSettings {
+    let (_, note) = NOTES[DEFAULT_NOTE];
+    return ImportSettings {
+        channel: CHANNELS[DEFAULT_CHANNEL].1,
+        downsample_to: Some(note_rate(state, note)),
+        allow_aliasing: false,
+    };
+}
+
+pub fn preview_instrument(
+    state: &AppState,
+    bytes: &[u8],
+) -> Result<OctamedicInstrument, InstrumentLoadError> {
+    return octamedic_core::import::preview_instrument(
+        bytes,
+        LOADERS,
+        default_import_settings(state),
+    );
+}
+
+/// Plays the file as the dialog would start out loading it, without loading it.
+pub fn preview_file(state: &mut AppState, path: &Path) {
+    let Ok(bytes) = fs::read(path) else {
+        state.notify("Can't read file");
+        return;
+    };
+    match preview_instrument(state, &bytes) {
+        Ok(instrument) => state.preview(&instrument, NOTES[DEFAULT_NOTE].1),
+        Err(error) => state.notify(error.to_string()),
+    }
+}
 
 /// Into the active instrument, asking how first if the format wants to.
 pub fn load_selected_instrument(state: &mut AppState) {
@@ -417,6 +450,60 @@ mod tests {
         fn asks_for_settings(&self) -> bool {
             return false;
         }
+    }
+
+    fn state_without_files() -> AppState {
+        return AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+    }
+
+    #[test]
+    fn previewing_a_file_loads_nothing() {
+        let (mut state, folder) = state_with_file("PREVIEWED", &wav(1, 8000, 100));
+        preview_file(&mut state, &folder.join("PREVIEWED"));
+        let _ = fs::remove_dir_all(&folder);
+        assert!(state.notification.is_none());
+        assert!(state.song().instruments[0].is_none());
+        assert!(state.take_pending_dialogs().is_empty());
+    }
+
+    #[test]
+    fn previewing_a_file_that_isnt_there_says_so() {
+        let mut state = state_without_files();
+        preview_file(&mut state, Path::new("/no/such/file"));
+        assert_eq!(state.notification.as_deref(), Some("Can't read file"));
+    }
+
+    #[test]
+    fn a_sound_with_nothing_in_it_says_so() {
+        let (mut state, folder) = state_with_file("silent.wav", &wav(1, 8000, 0));
+        preview_file(&mut state, &folder.join("silent.wav"));
+        let _ = fs::remove_dir_all(&folder);
+        assert!(state.notification.is_some());
+    }
+
+    #[test]
+    fn the_preview_settings_are_the_dialogs() {
+        let state = state_without_files();
+        let settings = default_import_settings(&state);
+        assert_eq!(settings.channel, SampleChannel::Mixed);
+        assert_eq!(settings.downsample_to, Some(note_rate(&state, 25)));
+        assert!(!settings.allow_aliasing);
+    }
+
+    #[test]
+    fn a_file_nothing_recognizes_previews_as_raw() {
+        let state = state_without_files();
+        let instrument = preview_instrument(&state, &[0x10, 0x20, 0x30]).unwrap();
+        assert_eq!(instrument.sample().unwrap().data, [16, 32, 48]);
+    }
+
+    #[test]
+    fn a_sound_the_dialog_would_ask_about_previews_downsampled() {
+        let state = state_without_files();
+        let rate = note_rate(&state, 25);
+        // twice the rate it's downsampled to
+        let instrument = preview_instrument(&state, &wav(1, rate * 2, 400)).unwrap();
+        assert_eq!(instrument.sample().unwrap().data.len(), 200);
     }
 
     #[test]

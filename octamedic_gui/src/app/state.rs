@@ -10,7 +10,10 @@ use mmd::{mmd::module::SONG_TRACKS, utility::note::SEMITONES_PER_OCTAVE};
 use octamedic_core::{
     amiga::{clock::VideoStandard, paula::PlayerMode},
     data::{
-        instrument::{InstrumentId, InstrumentKind, MAX_INSTRUMENTS, OctamedicInstrument},
+        instrument::{
+            InstrumentId, InstrumentKind, MAX_INSTRUMENT_VOLUME, MAX_INSTRUMENTS,
+            OctamedicInstrument,
+        },
         note::OctamedicNote,
         palette::{OctamedColorPalette, PALETTE_SIZE},
         pattern::{MAX_PATTERNS, OctamedicPattern, OctamedicPatternTrack, PatternId},
@@ -280,6 +283,13 @@ pub struct AppState {
     sampling: Option<Sampling>,
     // what RECORD got, for the sample editor to put in the sample
     recorded: Option<Vec<i8>>,
+}
+
+pub const PREVIEW_GAIN_RANGE: [f32; 2] = [-40.0, 0.0];
+
+fn preview_volume(gain: f32) -> u8 {
+    let volume = MAX_INSTRUMENT_VOLUME as f32 * 10f32.powf(gain / 20.0);
+    return (volume.round() as u8).min(MAX_INSTRUMENT_VOLUME);
 }
 
 // the song's colours, as the screen shows them
@@ -871,6 +881,8 @@ impl AppState {
             self.engine.set_track_muted(track, true);
         }
         self.engine.set_mono(self.config.output.mono);
+        self.engine
+            .set_preview_volume(preview_volume(self.config.output.preview_gain));
         self.engine_active_instrument = None;
         return Ok(());
     }
@@ -922,6 +934,18 @@ impl AppState {
 
     pub fn mono(&self) -> bool {
         return self.config.output.mono;
+    }
+
+    pub fn preview_gain(&self) -> f32 {
+        return self.config.output.preview_gain;
+    }
+
+    pub fn set_preview_gain(&mut self, gain: f32) {
+        let gain = gain.clamp(PREVIEW_GAIN_RANGE[0], PREVIEW_GAIN_RANGE[1]);
+        if gain != self.config.output.preview_gain {
+            self.config_mut().output.preview_gain = gain;
+        }
+        self.engine.set_preview_volume(preview_volume(gain));
     }
 
     pub fn set_mono(&mut self, mono: bool) {
@@ -2089,6 +2113,27 @@ mod tests {
         assert_eq!(state.key_to_note('Z').unwrap().value, 25);
         assert_eq!(state.key_to_note('i').unwrap().value, 49);
         assert!(state.key_to_note('p').is_none());
+    }
+
+    #[test]
+    fn preview_gain_is_decibels_down_from_full_volume() {
+        assert_eq!(preview_volume(0.0), 64);
+        assert_eq!(preview_volume(-6.0), 32);
+        assert_eq!(preview_volume(-20.0), 6);
+        assert_eq!(preview_volume(-40.0), 1);
+    }
+
+    #[test]
+    fn preview_gain_stays_in_its_range_and_is_saved() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        assert_eq!(state.preview_gain(), 0.0);
+        state.set_preview_gain(-12.0);
+        assert_eq!(state.preview_gain(), -12.0);
+        assert!(state.config_changed());
+        state.set_preview_gain(6.0);
+        assert_eq!(state.preview_gain(), 0.0);
+        state.set_preview_gain(-100.0);
+        assert_eq!(state.preview_gain(), -40.0);
     }
 
     #[test]

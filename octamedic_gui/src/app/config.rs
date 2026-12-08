@@ -112,12 +112,15 @@ where
     });
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OutputConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     #[serde(default)]
     pub mono: bool,
+    /// In decibels, 0 is the loudest.
+    #[serde(default)]
+    pub preview_gain: f32,
 }
 
 /// What wgpu draws with. Auto tries Vulkan, Metal and DX12, then GL. wgpu 0.16's DX11 backend is
@@ -323,6 +326,7 @@ mod tests {
             output: OutputConfig {
                 device: Some("Headphones".to_owned()),
                 mono: true,
+                preview_gain: -12.0,
             },
             filters: vec![FilterConfig {
                 kind: "vignette".to_owned(),

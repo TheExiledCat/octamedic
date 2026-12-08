@@ -55,6 +55,24 @@ pub trait InstrumentLoader {
     fn asks_for_settings(&self) -> bool {
         return true;
     }
+
+    /// The instrument the file would load as, with the dialog's starting `settings` for the
+    /// formats that ask.
+    fn preview(
+        &self,
+        bytes: &[u8],
+        settings: ImportSettings,
+    ) -> Result<OctamedicInstrument, InstrumentLoadError> {
+        if !self.recognizes(bytes) {
+            return Err(InstrumentLoadError::UnknownFormat);
+        }
+        let settings = if self.asks_for_settings() {
+            settings
+        } else {
+            ImportSettings::default()
+        };
+        return self.decode(bytes)?.into_instrument("", settings);
+    }
 }
 
 #[derive(Debug)]
@@ -85,6 +103,16 @@ pub fn find_loader<'a>(
         .iter()
         .copied()
         .find(|loader| loader.recognizes(bytes));
+}
+
+/// [`InstrumentLoader::preview`] with the first loader that recognizes the file.
+pub fn preview_instrument(
+    bytes: &[u8],
+    loaders: &[&dyn InstrumentLoader],
+    settings: ImportSettings,
+) -> Result<OctamedicInstrument, InstrumentLoadError> {
+    let loader = find_loader(bytes, loaders).ok_or(InstrumentLoadError::UnknownFormat)?;
+    return loader.preview(bytes, settings);
 }
 
 /// The whole name: a dot in an Amiga file name doesn't mean an extension.
@@ -175,6 +203,41 @@ mod tests {
         let result = load_instrument(&path, &[&RawLoader], ImportSettings::default());
         let _ = fs::remove_file(&path);
         assert!(matches!(result, Err(InstrumentLoadError::UnknownFormat)));
+    }
+
+    #[test]
+    fn a_preview_is_what_loading_would_make() {
+        let settings = ImportSettings::default();
+        let instrument = RawLoader.preview(&raw(&[0, 127, 128]), settings).unwrap();
+        assert_eq!(instrument.sample().unwrap().data, [0, 127, -128]);
+        let result = RawLoader.preview(b"not this one", settings);
+        assert!(matches!(result, Err(InstrumentLoadError::UnknownFormat)));
+        let result = RawLoader.preview(RAW_HEADER, settings);
+        assert!(matches!(result, Err(InstrumentLoadError::Malformed(_))));
+    }
+
+    #[test]
+    fn a_preview_downsamples_with_the_settings_for_formats_that_ask() {
+        let samples: Vec<u8> = (0..100).collect();
+        let settings = ImportSettings {
+            downsample_to: Some(4000),
+            ..ImportSettings::default()
+        };
+        let preview = RawLoader.preview(&raw(&samples), settings).unwrap();
+        assert_eq!(preview.sample().unwrap().data.len(), 50);
+        let untouched = RawLoader
+            .preview(&raw(&samples), ImportSettings::default())
+            .unwrap();
+        assert_eq!(untouched.sample().unwrap().data.len(), 100);
+    }
+
+    #[test]
+    fn what_no_format_claims_previews_as_raw() {
+        let loaders: &[&dyn InstrumentLoader] = &[&RawLoader, &crate::import::raw::RawLoader];
+        let bytes = [1, 2, 3];
+        let instrument = preview_instrument(&bytes, loaders, ImportSettings::default()).unwrap();
+        assert_eq!(instrument.sample().unwrap().data, [1, 2, 3]);
+        assert!(preview_instrument(&bytes, &[&RawLoader], ImportSettings::default()).is_err());
     }
 
     #[test]
