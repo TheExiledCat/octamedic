@@ -87,6 +87,23 @@ pub fn picture(picture: &'static Picture) -> impl Fn(ContentArea, Pen, &mut Pain
     };
 }
 
+/// Like [`picture`] with every pixel two wide, for the screen's pixels that are twice as tall as
+/// they are wide.
+pub fn wide_picture(picture: &'static Picture) -> impl Fn(ContentArea, Pen, &mut Painter) {
+    return move |area, pen, painter| {
+        let [left, top] = button_origin(area);
+        let [x, y] = picture.at;
+        for (row, line) in picture.rows.iter().enumerate() {
+            for (column, pixel) in line.bytes().enumerate() {
+                if pixel == b'#' {
+                    let x = left + x + 2 * column as i32;
+                    painter.fill(Rect::new(x, top + y + row as i32, 2, 1), pen);
+                }
+            }
+        }
+    };
+}
+
 pub fn draw_pixels(painter: &mut Painter, [left, top]: [i32; 2], rows: &[&str], pen: Pen) {
     for (row, line) in rows.iter().enumerate() {
         for (column, pixel) in line.bytes().enumerate() {
