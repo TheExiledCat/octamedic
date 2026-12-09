@@ -21,6 +21,7 @@ pub mod keybinds;
 pub mod keypad;
 pub mod main;
 pub mod main_view;
+pub mod midi_devices;
 pub mod mode;
 pub mod pens;
 pub mod prompt;

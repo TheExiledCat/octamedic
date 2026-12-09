@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     ops::Range,
     sync::{Arc, mpsc::Receiver},
 };
@@ -21,6 +22,10 @@ use crate::{
         pattern::{MAX_TRACKS, OctamedicPattern, OctamedicPatternTrack, PatternId},
         tempo::OctamedicTempo,
         volume::volume_from_argument,
+    },
+    midi::{
+        ALL_NOTES_OFF, CLOCK, MAX_OFFSET_MS, MIDI_CONTINUE, MIDI_NOTE_BEFORE_C1, MIDI_START,
+        MIDI_STOP, MidiSink,
     },
 };
 
@@ -82,6 +87,19 @@ pub struct OctamedicEngine {
     output_volume: u8,
     preview_volume: u8,
     mono: bool,
+    send_sync: bool,
+    ext_sync: bool,
+    midi_output: Option<Box<dyn MidiSink>>,
+    // the MIDI note each track has sounding, to end it
+    midi_notes: [Option<SoundingMidiNote>; MAX_TRACKS],
+    // frames rendered so far, which the delayed MIDI is timed by
+    frames_rendered: u64,
+    // frames the MIDI is sent after the sound, and what is waiting for its time
+    midi_delay: u64,
+    midi_pending: VecDeque<DelayedMidiMessage>,
+    // frames the sound is held back, so MIDI that has to go earlier than it can is sent on time
+    sound_delay: usize,
+    delayed_sound: VecDeque<f32>,
     muted_tracks: [bool; SONG_TRACKS],
 
     mode: PlayMode,
@@ -92,6 +110,7 @@ pub struct OctamedicEngine {
     // ticks go on while stopped, so notes played from the keyboard still hold and decay. keep
     // the fraction or the tempo drifts
     frames_until_tick: f64,
+    clock_pulses_owed: f64,
     renderer: Box<dyn Renderer>,
     // last instrument per track, for notes with no instrument number
     track_instruments: [Option<InstrumentId>; MAX_TRACKS],
@@ -141,6 +160,15 @@ impl OctamedicEngine {
             output_volume: MAX_INSTRUMENT_VOLUME,
             preview_volume: MAX_INSTRUMENT_VOLUME,
             mono: false,
+            send_sync: false,
+            ext_sync: false,
+            midi_output: None,
+            midi_notes: [None; MAX_TRACKS],
+            frames_rendered: 0,
+            midi_delay: 0,
+            midi_pending: VecDeque::new(),
+            sound_delay: 0,
+            delayed_sound: VecDeque::new(),
             muted_tracks: [false; SONG_TRACKS],
             mode: PlayMode::Paused,
             position: Position {
@@ -151,6 +179,7 @@ impl OctamedicEngine {
             queued_sequence_index: None,
             clock: None,
             frames_until_tick: 0.0,
+            clock_pulses_owed: 0.0,
             renderer,
             track_instruments: [None; MAX_TRACKS],
             voices: [None; MAX_TRACKS + 1],
@@ -169,25 +198,99 @@ impl OctamedicEngine {
         let frame_count = out.len() / channels;
         let mut frame = 0;
         while frame < frame_count {
+            self.send_due_midi();
             if self.frames_until_tick <= 0.0 {
                 self.tick();
                 continue;
             }
-            let frames = (self.frames_until_tick.ceil() as usize).min(frame_count - frame);
+            let mut frames = (self.frames_until_tick.ceil() as usize).min(frame_count - frame);
+            // stop where delayed MIDI is due, so it goes out on its frame
+            if let Some(next) = self.midi_pending.front() {
+                let until = next.due.saturating_sub(self.frames_rendered).max(1);
+                frames = frames.min(until as usize);
+            }
             self.renderer.render(
                 &mut out[frame * channels..(frame + frames) * channels],
                 channels,
             );
             self.frames_until_tick -= frames as f64;
+            self.frames_rendered += frames as u64;
             frame += frames;
         }
+        self.send_due_midi();
         if self.mono {
             mix_to_mono(out, channels);
         }
         let gain = self.output_volume as f32 / MAX_INSTRUMENT_VOLUME as f32;
         out.iter_mut()
             .for_each(|sample| *sample = (*sample * gain).clamp(-1.0, 1.0));
+        self.delay_sound(out, channels);
         self.publish_sample_position();
+    }
+
+    // the old port is left with nothing sounding and nothing queued
+    fn set_midi_output(&mut self, output: Option<Box<dyn MidiSink>>) {
+        self.send_pending_now();
+        for track in 0..MAX_TRACKS {
+            if let Some(sounding) = self.midi_notes[track].take() {
+                self.send_now(&[0x80 | sounding.channel, sounding.note, 0]);
+                self.send_now(&[0xB0 | sounding.channel, ALL_NOTES_OFF, 0]);
+            }
+        }
+        self.midi_output = output;
+    }
+
+    fn send_pending_now(&mut self) {
+        while let Some(pending) = self.midi_pending.pop_front() {
+            self.send_now(&pending.bytes[..pending.len]);
+        }
+    }
+
+    fn set_midi_offset(&mut self, milliseconds: i32) {
+        let milliseconds = milliseconds.clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS);
+        let frames = |ms: i32| (ms as u64 * self.sample_rate as u64 / 1000) as usize;
+        let previous_delay = self.midi_delay;
+        self.midi_delay = frames(milliseconds.max(0)) as u64;
+        self.sound_delay = frames((-milliseconds).max(0));
+        // what was waiting goes now, it can't be given a time that's already gone
+        if self.midi_delay < previous_delay {
+            self.send_pending_now();
+        }
+    }
+
+    // holds the sound back `sound_delay` frames, with silence in front of it
+    fn delay_sound(&mut self, out: &mut [f32], channels: usize) {
+        let held = self.sound_delay * channels;
+        if held == 0 {
+            self.delayed_sound.clear();
+            return;
+        }
+        while self.delayed_sound.len() < held {
+            self.delayed_sound.push_front(0.0);
+        }
+        self.delayed_sound.truncate(held);
+        self.delayed_sound.extend(out.iter().copied());
+        for sample in out.iter_mut() {
+            *sample = self.delayed_sound.pop_front().unwrap_or(0.0);
+        }
+    }
+
+    fn send_due_midi(&mut self) {
+        while self
+            .midi_pending
+            .front()
+            .is_some_and(|pending| pending.due <= self.frames_rendered)
+        {
+            if let Some(pending) = self.midi_pending.pop_front() {
+                self.send_now(&pending.bytes[..pending.len]);
+            }
+        }
+    }
+
+    fn send_now(&mut self, bytes: &[u8]) {
+        if let Some(output) = self.midi_output.as_mut() {
+            output.send(bytes);
+        }
     }
 
     fn publish_sample_position(&self) {
@@ -244,12 +347,16 @@ impl OctamedicEngine {
             EngineCommand::SetPreviewVolume(volume) => {
                 self.preview_volume = volume.min(MAX_INSTRUMENT_VOLUME)
             }
+            EngineCommand::SetMidiOutput(output) => self.set_midi_output(output),
+            EngineCommand::SetMidiOffset(milliseconds) => self.set_midi_offset(milliseconds),
+            EngineCommand::SetSendSync(on) => self.send_sync = on,
+            EngineCommand::SetExtSync(on) => self.ext_sync = on,
             EngineCommand::PlayNote {
                 track,
                 note,
                 instrument,
             } => {
-                if self.note_on(track, note, Some(instrument)) {
+                if self.note_on(track, note, Some(instrument), None) {
                     self.report_note(track, note);
                 }
             }
@@ -279,6 +386,7 @@ impl OctamedicEngine {
         // a looping sample would carry on forever otherwise
         if muted {
             self.renderer.write(track, PaulaWrite::DmaOff);
+            self.end_midi_note(track);
         }
     }
 
@@ -342,16 +450,30 @@ impl OctamedicEngine {
         self.queued_sequence_index = None;
         self.clock = Some(Clock { tick: 0 });
         self.frames_until_tick = 0.0;
+        self.clock_pulses_owed = 0.0;
+        // from the top is a start, from anywhere else the song carries on from where it is
+        let from_top = self.position.sequence_index == 0 && self.position.row == 0;
+        self.send_midi(&[if from_top { MIDI_START } else { MIDI_CONTINUE }]);
         self.mode = mode;
         self.status.set_play_mode(mode);
         self.publish_position();
     }
 
     fn stop(&mut self) {
+        let was_playing = self.clock.is_some();
+        if was_playing {
+            self.send_midi(&[MIDI_STOP]);
+        }
         self.clock = None;
         self.mode = PlayMode::Paused;
         self.status.set_play_mode(PlayMode::Paused);
         self.release_all();
+        if was_playing {
+            // every channel, not only the ones that had notes
+            for channel in 0..crate::data::instrument::MIDI_CHANNELS {
+                self.send_midi(&[0xB0 | channel, ALL_NOTES_OFF, 0]);
+            }
+        }
     }
 
     fn current_pattern(&self) -> Option<&OctamedicPattern> {
@@ -378,6 +500,14 @@ impl OctamedicEngine {
 
     fn tick(&mut self) {
         self.frames_until_tick += self.frames_per_tick();
+        if self.send_sync {
+            let ticks_per_beat = self.tempo.lines_per_beat.max(1) as u32 * self.ticks_per_line();
+            self.clock_pulses_owed += CLOCK_PULSES_PER_BEAT / ticks_per_beat as f64;
+            while self.clock_pulses_owed >= 1.0 {
+                self.clock_pulses_owed -= 1.0;
+                self.send_midi(&[CLOCK]);
+            }
+        }
         self.song_tick();
         for track in 0..MAX_TRACKS {
             self.update_hold(track);
@@ -421,6 +551,7 @@ impl OctamedicEngine {
             if volume == 0 {
                 hold.ticks_left = None;
                 hold.ended = true;
+                self.end_midi_note(track);
             }
             self.set_note_volume(track, volume);
         } else if !hold.paused {
@@ -502,7 +633,9 @@ impl OctamedicEngine {
             let instrument = (line.instrument_id.0 != 0).then_some(line.instrument_id);
             let mut triggered = false;
             if line.note.value != 0 {
-                triggered = self.note_on(track, line.note, instrument);
+                let volume = (line.command_id.0 == SET_VOLUME)
+                    .then(|| volume_from_argument(line.command_value, self.volumes_hex));
+                triggered = self.note_on(track, line.note, instrument, volume);
             } else if let Some(id) = instrument {
                 self.hold_symbol(track, id);
             }
@@ -581,6 +714,7 @@ impl OctamedicEngine {
         track: usize,
         note: OctamedicNote,
         instrument_number: Option<InstrumentId>,
+        line_volume: Option<u8>,
     ) -> bool {
         if track >= MAX_TRACKS || note.value == 0 || note.value > MAX_NOTE {
             return false;
@@ -591,19 +725,32 @@ impl OctamedicEngine {
             self.release(track);
             return false;
         };
-        let Some(sample) = instrument.sample().cloned() else {
-            self.release(track);
-            return false;
-        };
         let transpose = instrument.transpose.wrapping_add(self.global_transpose);
-        let played = sample_note(note.value, transpose, instrument.finetune, sample.octaves);
+        let sample = instrument.sample().cloned();
+        let (finetune, default_volume) = (instrument.finetune, instrument.volume);
         let hold = Hold::new(instrument.hold, instrument.decay);
-        let default_volume = instrument.volume;
+        let midi = instrument
+            .midi
+            .channel
+            .map(|channel| (channel, instrument.midi.suppress_note_off));
         // like MED, a note without an instrument number keeps the track's hold and volume
         if instrument_number.is_some() {
             self.holds[track] = hold;
             self.note_volumes[track] = default_volume;
         }
+        // a MIDI instrument sends its note whether or not it has a sample to play too, with the
+        // line's volume command as its velocity
+        self.end_midi_note(track);
+        if let Some((channel, suppress_off)) = midi {
+            let midi_note = note.value as i32 + MIDI_NOTE_BEFORE_C1 as i32 + transpose as i32;
+            let volume = line_volume.unwrap_or(self.note_volumes[track]);
+            self.start_midi_note(track, channel, midi_note, volume, suppress_off);
+        }
+        let Some(sample) = sample else {
+            self.write(track, PaulaWrite::DmaOff);
+            return false;
+        };
+        let played = sample_note(note.value, transpose, finetune, sample.octaves);
         let volume = self.mixed_volume(track, self.note_volumes[track]);
         self.trigger(track, sample, played, volume);
         self.voices[track] = instrument_id;
@@ -709,7 +856,60 @@ impl OctamedicEngine {
         self.voices[PREVIEW_CHANNEL] = Some(instrument);
     }
 
+    fn send_midi(&mut self, bytes: &[u8]) {
+        if self.midi_delay == 0 || bytes.len() > MAX_MIDI_BYTES {
+            self.send_now(bytes);
+            return;
+        }
+        let mut stored = [0; MAX_MIDI_BYTES];
+        stored[..bytes.len()].copy_from_slice(bytes);
+        self.midi_pending.push_back(DelayedMidiMessage {
+            due: self.frames_rendered + self.midi_delay,
+            bytes: stored,
+            len: bytes.len(),
+        });
+    }
+
+    fn start_midi_note(
+        &mut self,
+        track: usize,
+        channel: u8,
+        note: i32,
+        volume: u8,
+        suppress_off: bool,
+    ) {
+        if self.is_muted(track) || self.midi_output.is_none() {
+            return;
+        }
+        let note = note.clamp(0, 127) as u8;
+        let velocity = (volume as u32 * 127 / MAX_INSTRUMENT_VOLUME as u32).clamp(1, 127) as u8;
+        // channels are 1 to 16 here and 0 to 15 on the wire
+        let channel = channel.saturating_sub(1).min(15);
+        self.send_midi(&[0x90 | channel, note, velocity]);
+        if let Some(sounding) = self.midi_notes.get_mut(track) {
+            *sounding = Some(SoundingMidiNote {
+                channel,
+                note,
+                suppress_off,
+            });
+        }
+    }
+
+    fn end_midi_note(&mut self, track: usize) {
+        let Some(sounding) = self.midi_notes.get_mut(track).and_then(Option::take) else {
+            return;
+        };
+        if !sounding.suppress_off {
+            self.send_midi(&[0x80 | sounding.channel, sounding.note, 0]);
+        }
+    }
+
     fn release(&mut self, track: usize) {
+        self.end_midi_note(track);
+        self.release_voice(track);
+    }
+
+    fn release_voice(&mut self, track: usize) {
         self.write(track, PaulaWrite::DmaOff);
         if let Some(hold) = self.holds.get_mut(track) {
             *hold = Hold::default();
@@ -742,6 +942,23 @@ struct Position {
 
 struct Clock {
     tick: u32,
+}
+
+const MAX_MIDI_BYTES: usize = 3;
+// MIDI clock is 24 pulses to a beat
+const CLOCK_PULSES_PER_BEAT: f64 = 24.0;
+
+struct DelayedMidiMessage {
+    due: u64,
+    bytes: [u8; MAX_MIDI_BYTES],
+    len: usize,
+}
+
+#[derive(Clone, Copy)]
+struct SoundingMidiNote {
+    channel: u8,
+    note: u8,
+    suppress_off: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1355,6 +1572,72 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_pulse_goes_out_every_tick_when_send_sync_is_on() {
+        let (mut engine, commands, _) = engine();
+        let (sink, pulses) = std::sync::mpsc::channel::<Vec<u8>>();
+        commands
+            .send(EngineCommand::SetMidiOutput(Some(Box::new(sink))))
+            .unwrap();
+        run(&mut engine, 1);
+        assert!(pulses.try_iter().next().is_none());
+        commands.send(EngineCommand::SetSendSync(true)).unwrap();
+        let frames = SAMPLE_RATE as usize * 2;
+        let mut out = vec![0.0; frames];
+        engine.process(&mut out, 1);
+        let sent: Vec<Vec<u8>> = pulses.try_iter().collect();
+        let per_tick = engine.frames_per_tick();
+        let expected = (frames as f64 / per_tick).ceil() as usize;
+        assert!(sent.iter().all(|bytes| bytes == &[CLOCK]));
+        assert!(
+            sent.len().abs_diff(expected) <= 1,
+            "{} of {expected}",
+            sent.len()
+        );
+        commands.send(EngineCommand::SetSendSync(false)).unwrap();
+        run(&mut engine, frames);
+        assert!(pulses.try_iter().next().is_none());
+    }
+
+    #[test]
+    fn clock_pulses_keep_to_24_a_beat_at_any_tempo() {
+        let (mut engine, commands, _) = engine();
+        let (sink, pulses) = std::sync::mpsc::channel::<Vec<u8>>();
+        commands
+            .send(EngineCommand::SetMidiOutput(Some(Box::new(sink))))
+            .unwrap();
+        commands.send(EngineCommand::SetSendSync(true)).unwrap();
+        // 4 lines a beat and 3 ticks a line is 12 ticks a beat, so 2 pulses a tick
+        commands.send(EngineCommand::SetTempo(tempo(3))).unwrap();
+        run(&mut engine, 1);
+        pulses.try_iter().for_each(drop);
+        let frames = SAMPLE_RATE as usize * 2;
+        run(&mut engine, frames);
+        let ticks = frames as f64 / engine.frames_per_tick();
+        let sent = pulses.try_iter().count() as f64;
+        assert!(
+            (sent - 2.0 * ticks).abs() <= 3.0,
+            "{sent} for {ticks} ticks"
+        );
+    }
+
+    #[test]
+    fn a_queued_note_off_still_reaches_the_old_port_when_the_output_changes() {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(1));
+        commands.send(EngineCommand::SetMidiOffset(50)).unwrap();
+        play_note(&commands, 0);
+        run(&mut engine, 60);
+        sent.try_iter().for_each(drop);
+        commands
+            .send(EngineCommand::ReleaseNote { track: 0 })
+            .unwrap();
+        run(&mut engine, 5);
+        assert!(sent.try_iter().next().is_none());
+        commands.send(EngineCommand::SetMidiOutput(None)).unwrap();
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x80, 48, 0]]);
+    }
+
+    #[test]
     fn output_volume_kept() {
         let (mut engine, commands, _) = engine();
         commands.send(EngineCommand::SetOutputVolume(10)).unwrap();
@@ -1371,6 +1654,275 @@ mod tests {
                 instrument: InstrumentId(1),
             })
             .unwrap();
+    }
+
+    // the sink's end is what the engine sent; the instrument is in slot 1
+    fn midi_engine(
+        configure: impl FnOnce(&mut OctamedicInstrument),
+    ) -> (
+        OctamedicEngine,
+        Sender<EngineCommand>,
+        mpsc::Receiver<Vec<u8>>,
+    ) {
+        let (mut engine, commands, _) = engine();
+        let (sink, sent) = mpsc::channel::<Vec<u8>>();
+        let mut instrument = instrument();
+        configure(&mut instrument);
+        commands
+            .send(EngineCommand::SetInstrument {
+                id: InstrumentId(1),
+                instrument: Some(instrument),
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::SetMidiOutput(Some(Box::new(sink))))
+            .unwrap();
+        run(&mut engine, 1);
+        return (engine, commands, sent);
+    }
+
+    #[test]
+    fn a_note_on_a_midi_instrument_goes_out_on_its_channel() {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(2));
+        play_note(&commands, 0);
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x91, 48, 127]]);
+        commands
+            .send(EngineCommand::ReleaseNote { track: 0 })
+            .unwrap();
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x81, 48, 0]]);
+        commands
+            .send(EngineCommand::ReleaseNote { track: 0 })
+            .unwrap();
+        run(&mut engine, 1);
+        assert!(sent.try_iter().next().is_none());
+    }
+
+    #[test]
+    fn a_new_note_ends_the_one_before_it() {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(1));
+        play_note(&commands, 0);
+        play_note(&commands, 0);
+        run(&mut engine, 1);
+        let sent: Vec<_> = sent.try_iter().collect();
+        assert_eq!(
+            sent,
+            [vec![0x90, 48, 127], vec![0x80, 48, 0], vec![0x90, 48, 127]]
+        );
+    }
+
+    #[test]
+    fn no_midi_sends_no_notes() {
+        let (mut engine, commands, sent) = midi_engine(|_| {});
+        play_note(&commands, 0);
+        commands
+            .send(EngineCommand::ReleaseNote { track: 0 })
+            .unwrap();
+        run(&mut engine, 1);
+        assert!(sent.try_iter().next().is_none());
+    }
+
+    #[test]
+    fn suppressed_note_offs_are_not_sent() {
+        let (mut engine, commands, sent) = midi_engine(|i| {
+            i.midi.channel = Some(3);
+            i.midi.suppress_note_off = true;
+        });
+        play_note(&commands, 0);
+        commands
+            .send(EngineCommand::ReleaseNote { track: 0 })
+            .unwrap();
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x92, 48, 127]]);
+    }
+
+    #[test]
+    fn a_midi_instrument_with_no_sample_still_sends_its_notes() {
+        let (mut engine, commands, sent) = midi_engine(|i| {
+            i.midi.channel = Some(1);
+            i.kind = InstrumentKind::Empty;
+        });
+        play_note(&commands, 0);
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x90, 48, 127]]);
+    }
+
+    #[test]
+    fn changing_the_output_lets_go_of_the_old_ports_notes() {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(2));
+        play_note(&commands, 0);
+        run(&mut engine, 1);
+        sent.try_iter().for_each(drop);
+        commands.send(EngineCommand::SetMidiOutput(None)).unwrap();
+        run(&mut engine, 1);
+        assert_eq!(
+            sent.try_iter().collect::<Vec<_>>(),
+            [vec![0x81, 48, 0], vec![0xB1, ALL_NOTES_OFF, 0]]
+        );
+    }
+
+    #[test]
+    fn muting_a_track_ends_its_midi_note() {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(1));
+        play_note(&commands, 0);
+        run(&mut engine, 1);
+        sent.try_iter().for_each(drop);
+        commands
+            .send(EngineCommand::SetTrackMuted {
+                track: 0,
+                muted: true,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x80, 48, 0]]);
+    }
+
+    // the velocities a one track pattern sends, from cells of (line, instrument, volume command)
+    fn pattern_velocities(volume: u8, cells: &[(usize, InstrumentId, Option<u8>)]) -> Vec<u8> {
+        let (mut engine, commands, sent) = midi_engine(|i| {
+            i.midi.channel = Some(1);
+            i.volume = volume;
+            i.kind = InstrumentKind::Empty;
+        });
+        let mut block = pattern(4, &[]);
+        for &(line, instrument, command) in cells {
+            let track = &mut block.lines[line].tracks[0];
+            track.note.value = 13;
+            track.instrument_id = instrument;
+            if let Some(argument) = command {
+                track.command_id = CommandId(SET_VOLUME);
+                track.command_value = argument;
+            }
+        }
+        commands.send(EngineCommand::SetTempo(tempo(1))).unwrap();
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(0),
+                pattern: Arc::new(block),
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::PlayPattern {
+                pattern: PatternId(0),
+                row: 0,
+                looping: false,
+            })
+            .unwrap();
+        run(&mut engine, 2000);
+        return sent
+            .try_iter()
+            .filter(|message| message[0] == 0x90)
+            .map(|message| message[2])
+            .collect();
+    }
+
+    #[test]
+    fn a_volume_command_is_the_velocity_of_a_midi_note_on_its_line() {
+        let with_command = pattern_velocities(64, &[(0, InstrumentId(1), Some(0))]);
+        assert_eq!(with_command, [1]);
+        assert_eq!(pattern_velocities(64, &[(0, InstrumentId(1), None)]), [127]);
+    }
+
+    #[test]
+    fn a_midi_note_without_an_instrument_number_keeps_the_tracks_volume() {
+        let velocities = pattern_velocities(
+            32,
+            &[(0, InstrumentId(1), None), (1, InstrumentId(0), None)],
+        );
+        assert_eq!(velocities, [63, 63]);
+    }
+
+    #[test]
+    fn start_continue_and_stop_go_out() {
+        let (mut engine, commands, sent) = midi_engine(|_| {});
+        let start = |commands: &Sender<EngineCommand>, row: usize| {
+            let pattern = Arc::new(pattern(4, &[]));
+            commands
+                .send(EngineCommand::SetPattern {
+                    id: PatternId(0),
+                    pattern,
+                })
+                .unwrap();
+            commands
+                .send(EngineCommand::PlayPattern {
+                    pattern: PatternId(0),
+                    row,
+                    looping: false,
+                })
+                .unwrap();
+        };
+        start(&commands, 0);
+        run(&mut engine, 1);
+        let first: Vec<_> = sent.try_iter().collect();
+        assert_eq!(first[0], [MIDI_START]);
+        commands.send(EngineCommand::Stop).unwrap();
+        run(&mut engine, 1);
+        let last: Vec<_> = sent.try_iter().collect();
+        assert_eq!(last[0], [MIDI_STOP]);
+        assert_eq!(last.len(), 17);
+        assert_eq!(last[1], [0xB0, ALL_NOTES_OFF, 0]);
+        assert_eq!(last[16], [0xBF, ALL_NOTES_OFF, 0]);
+        start(&commands, 2);
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().next().unwrap(), [MIDI_CONTINUE]);
+        commands.send(EngineCommand::Stop).unwrap();
+        run(&mut engine, 1);
+        sent.try_iter().for_each(drop);
+        commands.send(EngineCommand::Stop).unwrap();
+        run(&mut engine, 1);
+        assert!(sent.try_iter().next().is_none());
+    }
+
+    #[test]
+    fn a_positive_offset_sends_the_midi_that_many_milliseconds_late() {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(1));
+        // a frame is a millisecond at 1000 a second
+        commands.send(EngineCommand::SetMidiOffset(40)).unwrap();
+        play_note(&commands, 0);
+        let mut frames_until_sent = 0;
+        let mut out = [0.0];
+        let first = loop {
+            engine.process(&mut out, 1);
+            frames_until_sent += 1;
+            if let Some(message) = sent.try_iter().next() {
+                break message;
+            }
+            assert!(frames_until_sent < 1000, "never sent");
+        };
+        assert_eq!(first, [0x90, 48, 127]);
+        assert_eq!(frames_until_sent, 40);
+        commands
+            .send(EngineCommand::ReleaseNote { track: 0 })
+            .unwrap();
+        let mut buffer = [0.0; 100];
+        engine.process(&mut buffer, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x80, 48, 0]]);
+    }
+
+    #[test]
+    fn turning_the_offset_off_sends_what_was_waiting() {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(1));
+        commands.send(EngineCommand::SetMidiOffset(100)).unwrap();
+        play_note(&commands, 0);
+        run(&mut engine, 10);
+        assert!(sent.try_iter().next().is_none());
+        commands.send(EngineCommand::SetMidiOffset(0)).unwrap();
+        run(&mut engine, 1);
+        assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x90, 48, 127]]);
+    }
+
+    #[test]
+    fn a_negative_offset_holds_the_sound_back() {
+        let first_sound = |offset: i32| {
+            let (mut engine, commands, _) = midi_engine(|_| {});
+            commands.send(EngineCommand::SetMidiOffset(offset)).unwrap();
+            play_note(&commands, 0);
+            let out = run(&mut engine, 200);
+            return out.iter().position(|&sample| sample != 0.0).unwrap();
+        };
+        assert_eq!(first_sound(-30), first_sound(0) + 30);
+        assert_eq!(first_sound(30), first_sound(0));
     }
 
     fn channel_writes(recorder: &Recorder, channel: usize) -> Vec<PaulaWrite> {

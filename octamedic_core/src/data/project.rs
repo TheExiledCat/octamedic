@@ -24,7 +24,8 @@ use crate::{
     data::{
         instrument::{
             InstrumentKind, MAX_FINETUNE, MAX_HOLD_DECAY, MAX_INSTRUMENT_VOLUME, MAX_INSTRUMENTS,
-            MIN_FINETUNE, OctamedicInstrument, OctamedicSample, OctamedicSynth, SampleOctaves,
+            MIDI_CHANNELS, MIN_FINETUNE, OctamedicInstrument, OctamedicSample, OctamedicSynth,
+            SampleOctaves,
         },
         notation::OctamedicNotation,
         palette::OctamedColorPalette,
@@ -118,9 +119,11 @@ impl FromModule for OctamedicProject {
             .as_ref()
             .map(|e| &e.external_instruments);
         for (index, slot) in song.instruments.iter_mut().enumerate() {
-            let Some(Some(header)) = module.sample_table.headers.get(index) else {
-                continue;
-            };
+            let header = module
+                .sample_table
+                .headers
+                .get(index)
+                .and_then(Option::as_ref);
             let info = &mmd_song.samples[index];
             let name = names
                 .and_then(|names| names.get(index))
@@ -128,10 +131,19 @@ impl FromModule for OctamedicProject {
                 .map_or(String::new(), |info| {
                     info.name.split('\0').next().unwrap_or_default().to_owned()
                 });
+            // a slot with no sample is an instrument when it has a name or a volume. A slot that's
+            // not used has neither, its volume is blank at 255 or 0
+            let used =
+                !name.is_empty() || (1..=MAX_INSTRUMENT_VOLUME).contains(&info.sample_volume.0);
+            if header.is_none() && !used {
+                continue;
+            }
             let mut instrument = OctamedicInstrument::new(name);
             instrument.volume = info.sample_volume.0.min(MAX_INSTRUMENT_VOLUME);
             instrument.transpose = info.sample_transpose.0;
-            instrument.midi.channel = info.midi_channel.0;
+            // 0 is not MIDI, and what isn't a channel is too
+            instrument.midi.channel =
+                Some(info.midi_channel.0).filter(|channel| (1..=MIDI_CHANNELS).contains(channel));
             instrument.midi.preset = info.midi_preset.0;
             if let Some(extension) = extensions.and_then(|e| e.get(index)) {
                 instrument.finetune = extension.fine_tune.0.clamp(MIN_FINETUNE, MAX_FINETUNE);
@@ -139,7 +151,9 @@ impl FromModule for OctamedicProject {
                 instrument.decay = extension.decay.0.min(MAX_HOLD_DECAY);
                 instrument.midi.suppress_note_off = extension.supress_midi_off.0 != 0;
             }
-            instrument.kind = instrument_kind(module, index, header, info);
+            if let Some(header) = header {
+                instrument.kind = instrument_kind(module, index, header, info);
+            }
             *slot = Some(instrument);
         }
         let song_length =
@@ -404,7 +418,7 @@ fn instrument_tables_to_octamed(song: &OctamedicSong) -> InstrumentTables {
         song_samples[index] = OctamedMMD0Sample {
             repeat,
             repeat_length,
-            midi_channel: UByte(instrument.midi.channel),
+            midi_channel: UByte(instrument.midi.channel.unwrap_or(0)),
             midi_preset: UByte(instrument.midi.preset),
             sample_volume: UByte(instrument.volume),
             sample_transpose: Byte(instrument.transpose),
@@ -568,6 +582,7 @@ mod tests {
     use mmd::mmd::{parser::OctamedMMDParser, writer::OctamedMMDWriter};
 
     use super::*;
+    use crate::data::instrument::InstrumentId;
 
     fn example(name: &str) -> OctamedicProject {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -676,6 +691,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn midi_channels_come_back() {
+        let mut project = OctamedicProject::new();
+        let song = project.get_song_mut(SongId(0)).unwrap();
+        for (slot, channel) in [(1, Some(5)), (2, None), (3, Some(16)), (4, Some(1))] {
+            let mut instrument = OctamedicInstrument::new("");
+            let sample = OctamedicSample {
+                data: vec![1, 2, 3, 4],
+                repeat: None,
+                octaves: SampleOctaves::One,
+            };
+            instrument.kind = InstrumentKind::Sample(Arc::new(sample));
+            instrument.midi.channel = channel;
+            song.set_instrument(InstrumentId(slot), Some(instrument));
+        }
+        let mut module = project.to_module();
+        let reloaded = OctamedicProject::from_module(&module);
+        let channels = |project: &OctamedicProject| -> Vec<Option<u8>> {
+            let song = project.get_song(SongId(0)).unwrap();
+            return (1..=4)
+                .map(|slot| song.instrument(InstrumentId(slot)).unwrap().midi.channel)
+                .collect();
+        };
+        assert_eq!(channels(&reloaded), [Some(5), None, Some(16), Some(1)]);
+        // none is 0 in the file, and what isn't a channel isn't one
+        let samples = &module.song.samples;
+        assert_eq!(samples[1].midi_channel.0, 0);
+        assert_eq!(samples[2].midi_channel.0, 16);
+        module.song.samples[2].midi_channel = UByte(17);
+        module.song.samples[3].midi_channel = UByte(255);
+        let reloaded = OctamedicProject::from_module(&module);
+        assert_eq!(channels(&reloaded), [Some(5), None, None, None]);
+    }
+
+    #[test]
+    fn instruments_with_no_sample_or_name_come_back() {
+        let mut project = OctamedicProject::new();
+        let song = project.get_song_mut(SongId(0)).unwrap();
+        let mut instrument = OctamedicInstrument::new("");
+        instrument.midi.channel = Some(3);
+        song.set_instrument(InstrumentId(2), Some(instrument));
+        let module = project.to_module();
+        let reloaded = OctamedicProject::from_module(&module);
+        let song = reloaded.get_song(SongId(0)).unwrap();
+        let instrument = song
+            .instrument(InstrumentId(2))
+            .expect("the instrument is there");
+        assert_eq!(instrument.midi.channel, Some(3));
+        assert!(matches!(instrument.kind, InstrumentKind::Empty));
+        // the slots nobody used stay empty
+        assert_eq!(song.instruments.iter().flatten().count(), 1);
     }
 
     #[test]
