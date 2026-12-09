@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 /// Slides content that's too wide for its viewport: waits, scrolls to the end, waits again, then
-/// snaps back to the start."
+/// snaps back to the start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marquee {
     pub pause: Duration,
