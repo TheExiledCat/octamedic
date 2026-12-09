@@ -26,6 +26,9 @@ pub struct Config {
     pub input: InputConfig,
     #[serde(default)]
     pub output: OutputConfig,
+    // left out until there's a port to write, so a file that never used MIDI stays as it was
+    #[serde(default, skip_serializing_if = "MidiConfig::is_empty")]
+    pub midi: MidiConfig,
     /// The screen filters in the order they run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<FilterConfig>,
@@ -121,6 +124,38 @@ pub struct OutputConfig {
     /// In decibels, 0 is the loudest.
     #[serde(default)]
     pub preview_gain: f32,
+}
+
+/// The MIDI ports to use, by their ids. No port means don't use one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiConfig {
+    /// Milliseconds the MIDI goes out after the sound, or before it when it's negative.
+    // first, since TOML wants a table's plain values before its sub-tables
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset_ms: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<SavedMidiPort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<SavedMidiPort>,
+}
+
+/// A MIDI port as it was when it was picked. The system's id for it can change between runs, so
+/// the name is what finds it again when the id no longer fits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedMidiPort {
+    pub id: String,
+    /// The port's name without the number ALSA ends it with.
+    pub name: String,
+}
+
+fn is_zero(value: &i32) -> bool {
+    return *value == 0;
+}
+
+impl MidiConfig {
+    fn is_empty(&self) -> bool {
+        return *self == Self::default();
+    }
 }
 
 /// What wgpu draws with. Auto tries Vulkan, Metal and DX12, then GL. wgpu 0.16's DX11 backend is
@@ -222,6 +257,7 @@ impl Default for Config {
             graphics: GraphicsBackend::Auto,
             input: InputConfig::default(),
             output: OutputConfig::default(),
+            midi: MidiConfig::default(),
             filters: Vec::new(),
         };
     }
@@ -328,6 +364,17 @@ mod tests {
                 mono: true,
                 preview_gain: -12.0,
             },
+            midi: MidiConfig {
+                input: Some(SavedMidiPort {
+                    id: "24:0".to_owned(),
+                    name: "Keyboard".to_owned(),
+                }),
+                output: Some(SavedMidiPort {
+                    id: "20:0".to_owned(),
+                    name: "Synth".to_owned(),
+                }),
+                offset_ms: -35,
+            },
             filters: vec![FilterConfig {
                 kind: "vignette".to_owned(),
                 enabled: false,
@@ -339,6 +386,34 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         assert_eq!(error, None);
         assert_eq!(loaded, config);
+    }
+
+    #[test]
+    fn an_offset_alone_is_saved_and_none_is_left_out() {
+        let mut config = Config::default();
+        config.midi.offset_ms = -20;
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("offset_ms = -20"), "{text}");
+        let loaded: Config = toml::from_str(&text).unwrap();
+        assert_eq!(loaded.midi.offset_ms, -20);
+        config.midi.offset_ms = 0;
+        assert!(!toml::to_string(&config).unwrap().contains("midi"));
+    }
+
+    #[test]
+    fn midi_is_left_out_until_there_is_a_port() {
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(!text.contains("midi"), "{text}");
+        let text = "[midi.input]\nid = \"24:0\"\nname = \"Keyboard\"";
+        let config: Config = toml::from_str(text).unwrap();
+        let input = config.midi.input.unwrap();
+        assert_eq!(
+            (input.id.as_str(), input.name.as_str()),
+            ("24:0", "Keyboard")
+        );
+        assert_eq!(config.midi.output, None);
+        let none: Config = toml::from_str("video = \"pal\"").unwrap();
+        assert_eq!(none.midi, MidiConfig::default());
     }
 
     #[test]

@@ -27,10 +27,20 @@ use crate::{
         song::OctamedicSong,
         tempo::OctamedicTempo,
     },
+    midi::MidiSink,
     passthrough::{Listener, Passthrough},
 };
 
 pub enum EngineCommand {
+    /// Where MIDI goes, or nowhere with `None`.
+    SetMidiOutput(Option<Box<dyn MidiSink>>),
+    /// Moves the MIDI against the sound by this many milliseconds. Positive sends it later,
+    /// negative earlier, which holds the sound back instead.
+    SetMidiOffset(i32),
+    /// Sends a MIDI clock pulse on every tick.
+    SetSendSync(bool),
+    /// Follows the MIDI clock coming in. Nothing reads it yet.
+    SetExtSync(bool),
     PlayPattern {
         pattern: PatternId,
         row: usize,
@@ -421,6 +431,22 @@ impl EngineHandle {
 
     pub fn set_preview_volume(&self, volume: u8) {
         self.send(EngineCommand::SetPreviewVolume(volume));
+    }
+
+    pub fn set_midi_output(&self, output: Option<Box<dyn MidiSink>>) {
+        self.send(EngineCommand::SetMidiOutput(output));
+    }
+
+    pub fn set_midi_offset(&self, milliseconds: i32) {
+        self.send(EngineCommand::SetMidiOffset(milliseconds));
+    }
+
+    pub fn set_send_sync(&self, on: bool) {
+        self.send(EngineCommand::SetSendSync(on));
+    }
+
+    pub fn set_ext_sync(&self, on: bool) {
+        self.send(EngineCommand::SetExtSync(on));
     }
 
     pub fn set_mono(&self, mono: bool) {

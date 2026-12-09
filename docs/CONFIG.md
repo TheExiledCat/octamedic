@@ -33,6 +33,17 @@ hear = true
 device = "alsa:pulse"
 mono = false
 
+[midi]
+offset_ms = -30
+
+[midi.input]
+id = "24:0"
+name = "USB MIDI Keyboard:USB MIDI Keyboard MIDI 1"
+
+[midi.output]
+id = "20:0"
+name = "Synth:Synth MIDI 1"
+
 [[filters]]
 kind = "curvature"
 enabled = true
@@ -137,6 +148,21 @@ Set in the app with VOL's OUTPUT button.
 | `device` | left out | The sound device to play through, by its system id. Leave it out for the system's default device. |
 | `mono` | `false` | Mixes the four channels to mono instead of the Amiga's hard left and right. |
 | `preview_gain` | `0.0` | How loud previews play (right-clicking a file in the browser, and the Preview button of the load dialog), in decibels down from the full volume, from -40 to 0. |
+
+### `[midi]`
+
+Set in the app with the MIDI page's CONFIG button. The section is left out until you pick a port or an offset.
+
+| Key | Default | What it does |
+|---|---|---|
+| `offset_ms` | left out | Milliseconds the MIDI goes out after the sound, from -200 to 200. Negative sends it earlier, by holding the sound back, which is for a synth that sounds later than the samples. Left out for 0. |
+| `input` | left out | The MIDI port a keyboard plays from, as a table with the port's `id` and `name`. Leave it out for none. A port that isn't there when it's listened to says so, and stays saved for when it's plugged in again. |
+| `output` | left out | The MIDI port to send to, in the same form. Leave it out for none. |
+
+A port is saved with both its `id` and its `name`. The system's id for a port can change between
+runs (on Linux it's the number ALSA gives the device as it connects), so when the id no longer
+belongs to a port with that name, the port with the name is used. The name is saved without the
+number ALSA ends it with. Two identical devices are told apart by their ids.
 
 ### `[[filters]]`
 

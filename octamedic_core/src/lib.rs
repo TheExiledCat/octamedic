@@ -5,4 +5,5 @@ pub mod engine;
 pub mod export;
 pub mod import;
 pub mod input;
+pub mod midi;
 pub mod passthrough;

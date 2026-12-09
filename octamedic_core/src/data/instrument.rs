@@ -387,10 +387,13 @@ pub enum InstrumentKind {
     Hybrid(Arc<OctamedicSynth>, Arc<OctamedicSample>),
 }
 
+/// How many MIDI channels there are.
+pub const MIDI_CHANNELS: u8 = 16;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MidiSettings {
-    /// 0 for none.
-    pub channel: u8,
+    /// The channel, 1 to 16, or None for NO MIDI.
+    pub channel: Option<u8>,
     pub preset: u8,
     pub suppress_note_off: bool,
 }

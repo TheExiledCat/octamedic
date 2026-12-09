@@ -173,7 +173,8 @@ same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument`
   will be its own renderer.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
-- MIDI and synth instruments.
+- Synth instruments. MIDI instruments send their notes, but program changes, controllers and
+  system exclusive messages aren't sent, and nothing follows an incoming clock.
 - Command 08, which sets hold and decay for one note (left digit decay, right digit hold).
 - A note on a line followed by a tone portamento (03) also keeps its hold going in OctaMED, once
   commands exist.

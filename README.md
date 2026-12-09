@@ -46,6 +46,13 @@ can't be used.
 - Volume, transpose, finetune, hold and decay
 - Saves instruments as raw, IFF or WAV
 
+### MIDI
+- The MIDI page: MIDI ACTIVE, INPUT, SEND SYNC and EXT SYNC switches, NO MIDI and channels 1 to 16
+  for each instrument (saved with the song), and a CONFIG dialog for the ports and a timing offset
+- Plays and records notes from a MIDI keyboard
+- Sends each instrument's notes on its channel, with start, continue and stop and a clock pulse
+  every tick, and shows the messages in the debug console (Ctrl+`)
+
 ### Beyond the original
 - Undo and redo in the block editor (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z)
 - Renders songs to WAV, from the GUI or the command line
@@ -61,13 +68,14 @@ can't be used.
 Not in v0.0.1 yet, roughly in the order they'll come:
 
 - The EDIT panel's programmable keys
-- Sample commands besides volume, then MIDI and synth commands
+- Sample commands besides volume, then synth commands
 - Playing synth and hybrid sounds (they're loaded and kept already)
 - The rest of the RANGE panel: spread, the other slides and note echo
-- More than four tracks, with split channels and MIDI
+- More than four tracks, with split channels
 - Saving as MMD0, and MMD1 without instruments
 - Loading ProTracker and SoundTracker modules
-- MIDI in and out, with transport and clock sync, and routing tracks to audio interface outputs
+- The rest of MIDI: following the clock that comes in, the controls on the MIDI page besides the
+  channels, and program changes. Also routing tracks to audio interface outputs
 - Machine memory as a setting, so the memory readout matches your Amiga
 - Remappable keys and more settings
 - Quality of life: moving entries in the sequence, configurable line highlights, an option to type
@@ -162,7 +170,7 @@ A few keys that aren't in the original:
 | Ctrl+F12 | Switch between PAL and NTSC |
 | Ctrl+Z, Ctrl+Y | Undo and redo in the block editor |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut and paste in text fields, through the system clipboard |
-| Ctrl+` | The debug console, with any startup errors |
+| Ctrl+` | The debug console, with any startup errors and the MIDI messages that come and go |
 | Ctrl+Q | Quit |
 
 ## Configuration
