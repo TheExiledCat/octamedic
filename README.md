@@ -20,7 +20,10 @@ can't be used.
 - OctaMED Pro v4's screen, redrawn pixel for pixel: its panels, gadgets, fonts and 12-bit
   colour palette, and its keys
 - Paula's four channels emulated, with the PAL or NTSC clock, so songs play at the speed and
-  with the character they would on an Amiga
+  with the character they would on an Amiga, and OctaMED's 5-8 channel player, which mixes two
+  tracks into one channel in software
+- Blocks of 4, 8, 12 and 16 tracks, in the fonts OctaMED uses for each
+- The panels on Ctrl+F1 to F10, like OctaMED's keyboard shortcuts
 
 ### Songs
 - Loads MMD0 and MMD1 modules: notes, instruments and song settings
@@ -50,8 +53,16 @@ can't be used.
 - The MIDI page: MIDI ACTIVE, INPUT, SEND SYNC and EXT SYNC switches, NO MIDI and channels 1 to 16
   for each instrument (saved with the song), and a CONFIG dialog for the ports and a timing offset
 - Plays and records notes from a MIDI keyboard
-- Sends each instrument's notes on its channel, with start, continue and stop and a clock pulse
-  every tick, and shows the messages in the debug console (Ctrl+`)
+- Sends each instrument's notes on its channel, with start, continue and stop, and 24 clock pulses
+  a beat when SEND SYNC is on. The 0C command sets a MIDI note's velocity, like OctaMED. The
+  messages go to the debug console (Ctrl+`)
+- Ports are picked by name, and the timing offset moves the MIDI earlier or later than the sound
+
+### Files
+- The FILES screen's browser, with shortcuts you add yourself
+- NEW makes a folder in the one you're in, and the two trash can buttons delete the selected file
+  or the current folder, each after asking
+- Right-click a file to hear it before loading it, at a volume set in `config.toml`
 
 ### Beyond the original
 - Undo and redo in the block editor (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z)
@@ -71,11 +82,10 @@ Not in v0.0.1 yet, roughly in the order they'll come:
 - Sample commands besides volume, then synth commands
 - Playing synth and hybrid sounds (they're loaded and kept already)
 - The rest of the RANGE panel: spread, the other slides and note echo
-- More than four tracks, with split channels
 - Saving as MMD0, and MMD1 without instruments
 - Loading ProTracker and SoundTracker modules
-- The rest of MIDI: following the clock that comes in, the controls on the MIDI page besides the
-  channels, and program changes. Also routing tracks to audio interface outputs
+- The rest of MIDI: following the clock that comes in (EXT SYNC is only a switch so far), program
+  changes and the controllers on the MIDI page. Also routing tracks to audio interface outputs
 - Machine memory as a setting, so the memory readout matches your Amiga
 - Remappable keys and more settings
 - Quality of life: moving entries in the sequence, configurable line highlights, an option to type

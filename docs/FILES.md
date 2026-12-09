@@ -28,6 +28,19 @@ Nothing is logged when the process dies without a panic or an error, like a stac
 crash in a graphics driver. Running it as `octamedic_gui.exe 2> err.txt` catches a stack overflow's
 message; a driver crash shows in Windows' Event Viewer, under Windows Logs > Application.
 
+## The file browser
+
+The FILES screen's lists are `app/main/file_browser.rs`, and the folder they show is
+`Browser` in `app/files/browser.rs`. A click on a file selects it, and the selected file is drawn
+inverted. Right-clicking a file previews it (see below).
+
+The buttons above the file list change the folder through `Browser`: `create_folder` makes an empty
+folder from a name with no slashes that doesn't exist yet, `delete_file` removes a file of the
+current folder, and `delete_folder` removes the current folder with everything in it and opens its
+parent. The top folder of a drive can't be deleted. Each reopens the folder afterwards and keeps the
+selected file if it's still there. Delete asks first, in a dialog that cuts a long name short with
+`...`, since dialog text doesn't wrap.
+
 ## Loading instruments
 
 LOAD INSTR (`octamedic_gui/src/app/files/load_instrument.rs`) tries the formats in its `LOADERS`

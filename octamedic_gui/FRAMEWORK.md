@@ -237,8 +237,9 @@ bar for a few seconds. The bar is the title bar's height and covers it.
 A shortcut for something the status bar shows goes in the status bar's keymap
 (`app/status_bar.rs`), and since the status bar is on every screen, so are they: F1 to F5 for the
 octaves, Esc for edit mode (E), ~ for SP, Shift+Up/Down and Alt+Up/Down for the previous, next,
-first and last block, the instrument keys, and Ctrl and the keypad (or the keypad with Caps Lock
-on) for the play sequence. The header comes before the screen below it, so a screen with text boxes
+first and last block, the instrument keys, Ctrl+A for SP, and Ctrl and the keypad (or the keypad
+with Caps Lock on) for the play sequence. Ctrl+F1 to F10 show the panels the way their buttons do
+(`PANEL_KEYS` in `app/main_view.rs`, going through `ModeBinding::apply`). The header comes before the screen below it, so a screen with text boxes
 sets `AppState::typing` in its update while one has the keyboard, and the status bar leaves keys
 alone then (the sample editor's boxes do).
 
@@ -378,7 +379,10 @@ the parent entry or a shortcut opens it, and clicking a file selects it, which F
 FILE selects that name). LOAD SONG loads the selected file with `files::load_module` and
 `AppState::load_project`, asking first if the song has unsaved changes. LOAD INSTR loads it into the
 active instrument (`app/files/load_instrument.rs`, see [docs/FILES.md](../docs/FILES.md)), and DEL
-FILE deletes it after asking. Buttons that don't do anything yet are disabled, so they're ghosted
+FILE deletes it after asking. The selected file is drawn inverted. Above the file list, from the
+right, are three picture buttons: NEW (a plus) makes a folder in the current one from a name
+asked for in a dialog, the trash can deletes the selected file, and the trash can with a folder
+deletes the current folder with everything in it and opens the one above. Each delete asks first. Buttons that don't do anything yet are disabled, so they're ghosted
 like on the Amiga.
 
 ## Tests

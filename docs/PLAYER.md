@@ -161,6 +161,10 @@ over the reset those do, and the footer's meters show the note at the volume it 
 has run out the note is over, so a volume command after that does nothing until a note or `-|-`
 starts the track again.
 
+On a MIDI instrument's note the 0C on the same line is the note's velocity instead (0 to 64 scaled
+to 1 to 127, since velocity 0 would be a note off). It does nothing on a line without a note, as in
+OctaMED. A note with no instrument number uses the track's volume.
+
 Clicking HEX or DEC only changes how volume commands are read, so a song's volume commands play
 differently. With Shift held, every volume command in the song is rewritten as well so it plays the
 same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument` and
@@ -169,12 +173,11 @@ same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument`
 ## Not done yet
 
 - Effects other than 0C. Each gets a function, called from `apply_effects`.
-- 5 to 8 channel songs, where OctaMED mixes two tracks into each Paula channel in software. That
-  will be its own renderer.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
-- Synth instruments. MIDI instruments send their notes, but program changes, controllers and
-  system exclusive messages aren't sent, and nothing follows an incoming clock.
+- Synth instruments. MIDI instruments send their notes, with start, continue, stop and the clock
+  (24 pulses a beat), but program changes, controllers and system exclusive messages aren't sent,
+  and nothing follows an incoming clock (EXT SYNC is only a switch).
 - Command 08, which sets hold and decay for one note (left digit decay, right digit hold).
 - A note on a line followed by a tone portamento (03) also keeps its hold going in OctaMED, once
   commands exist.

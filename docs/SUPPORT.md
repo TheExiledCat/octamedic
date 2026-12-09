@@ -225,6 +225,13 @@ build works better on the same machine.
 
 Ctrl+` opens the debug console, which lists everything that went wrong while starting up.
 
+### No MIDI goes out, or my keyboard isn't heard
+
+On the MIDI page, MIDI ACTIVE has to be on, and the ports are picked in CONFIG: INPUT also needs
+its switch on to play from a keyboard. A saved port that isn't plugged in says so in a notification
+and is kept for when it is. Start, continue and stop go out whenever MIDI is on, and SEND SYNC adds the clock. Nothing
+follows a clock that comes in yet. What goes out and comes in shows in the debug console (Ctrl+`).
+
 ### My keyboard has no right Alt (the Amiga key)
 
 The Windows key works as the Amiga key too, and Cmd on a Mac. On many European layouts the right
