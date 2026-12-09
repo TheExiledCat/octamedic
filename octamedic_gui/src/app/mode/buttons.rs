@@ -37,6 +37,18 @@ pub enum ModeBinding {
     Play,
 }
 
+impl ModeBinding {
+    pub fn apply(self, state: &mut AppState) {
+        let (header, main) = match self {
+            ModeBinding::Header(header) => (header, state.main_mode()),
+            ModeBinding::Main(main) => (state.header_mode(), main),
+            ModeBinding::Both(header, main) => (header, main),
+            ModeBinding::Play => (HeaderMode::Play, state.last_editor()),
+        };
+        state.set_modes(header, main);
+    }
+}
+
 // in OctaMED's order; the picture buttons have no label
 const BUTTONS: [(&str, ModeBinding); COLUMNS * ROWS] = [
     (
@@ -79,15 +91,7 @@ impl ModeButtons {
                     ModeBinding::Play => Button::new(placed_at(fonts::PANEL, 2, PLAY_LETTERS)),
                     _ => Button::new(label).align(Align::Left).font(fonts::PANEL),
                 };
-                button.on_click(move |state, _| {
-                    let (header, main) = match binding {
-                        ModeBinding::Header(header) => (header, state.main_mode()),
-                        ModeBinding::Main(main) => (state.header_mode(), main),
-                        ModeBinding::Both(header, main) => (header, main),
-                        ModeBinding::Play => (HeaderMode::Play, state.last_editor()),
-                    };
-                    state.set_modes(header, main);
-                })
+                button.on_click(move |state, _| binding.apply(state))
             })
             .collect();
         return Self {

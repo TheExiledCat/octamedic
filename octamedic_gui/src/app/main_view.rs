@@ -13,7 +13,7 @@ use crate::{
         footer::{Footer, INFO_HEIGHT},
         header::Header,
         main::MainScreens,
-        mode::MainMode,
+        mode::{HeaderMode, MainMode, buttons::ModeBinding},
         screen_filters::open_filters_dialog,
         state::{AppState, PlayStart, SamplingMode},
         title_bar::TitleBar,
@@ -34,6 +34,40 @@ const CONSOLE_HEIGHT: i32 = 128;
 // the notification bar covers the title bar
 const NOTIFICATION_TEXT_X: i32 = 2;
 
+// Ctrl and the function keys, in the order of the manual's list of panels
+const PANEL_KEYS: [(KeyCode, ModeBinding, &str); 10] = [
+    (
+        KeyCode::F1,
+        ModeBinding::Both(HeaderMode::Files, MainMode::Files),
+        "Files",
+    ),
+    (KeyCode::F2, ModeBinding::Play, "Play"),
+    (
+        KeyCode::F3,
+        ModeBinding::Header(HeaderMode::Instrument),
+        "Instruments",
+    ),
+    (KeyCode::F4, ModeBinding::Header(HeaderMode::Block), "Block"),
+    (KeyCode::F5, ModeBinding::Header(HeaderMode::Edit), "Edit"),
+    (KeyCode::F6, ModeBinding::Header(HeaderMode::Misc), "Misc"),
+    (
+        KeyCode::F7,
+        ModeBinding::Header(HeaderMode::Volume),
+        "Volume",
+    ),
+    (KeyCode::F8, ModeBinding::Main(MainMode::Midi), "MIDI"),
+    (
+        KeyCode::F9,
+        ModeBinding::Header(HeaderMode::Transpose),
+        "Transpose",
+    ),
+    (
+        KeyCode::F10,
+        ModeBinding::Header(HeaderMode::Range),
+        "Range",
+    ),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MainAction {
     Quit,
@@ -41,6 +75,7 @@ pub enum MainAction {
     ScreenFilters,
     Play(PlayStart),
     ToggleFilter,
+    Panel(ModeBinding),
 }
 
 impl Action for MainAction {
@@ -92,6 +127,11 @@ impl MainView {
                 "Cont. block",
             );
         let keys = keys.bind(Key::amiga(KeyCode::F), MainAction::ToggleFilter, "Filter");
+        let keys = PANEL_KEYS
+            .into_iter()
+            .fold(keys, |keys, (code, panel, name)| {
+                return keys.bind(Key::ctrl(code), MainAction::Panel(panel), name);
+            });
         return Self {
             keys,
             title: TitleBar::new(),
@@ -274,6 +314,7 @@ impl KeyActions for MainView {
             MainAction::ScreenFilters => open_filters_dialog(state),
             MainAction::Play(start) => state.start(start),
             MainAction::ToggleFilter => state.set_filter(!state.song().flags.filter_on),
+            MainAction::Panel(panel) => panel.apply(state),
         }
     }
 
@@ -287,6 +328,7 @@ impl KeyActions for MainView {
             MainAction::Play(PlayStart::Block) => "Play the block from the start",
             MainAction::Play(PlayStart::ContinueBlock) => "Continue playing the block",
             MainAction::ToggleFilter => "Switch the low pass filter on or off",
+            MainAction::Panel(_) => "Show a panel",
         };
     }
 }
@@ -390,6 +432,53 @@ mod tests {
         let mut saved = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
         assert!(view.handle_event(&mut saved, &ctrl_q));
         assert!(saved.exit_requested);
+    }
+
+    #[test]
+    fn ctrl_and_a_function_key_shows_a_panel() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        let mut view = MainView::new();
+        // each starts from the PLAY panel over the block editor
+        let panels = [
+            (KeyCode::F1, HeaderMode::Files, MainMode::Files),
+            (KeyCode::F2, HeaderMode::Play, MainMode::BlockEditor),
+            (KeyCode::F3, HeaderMode::Instrument, MainMode::BlockEditor),
+            (KeyCode::F4, HeaderMode::Block, MainMode::BlockEditor),
+            (KeyCode::F5, HeaderMode::Edit, MainMode::BlockEditor),
+            (KeyCode::F6, HeaderMode::Misc, MainMode::BlockEditor),
+            (KeyCode::F7, HeaderMode::Volume, MainMode::BlockEditor),
+            (KeyCode::F8, HeaderMode::Play, MainMode::Midi),
+            (KeyCode::F9, HeaderMode::Transpose, MainMode::BlockEditor),
+            (KeyCode::F10, HeaderMode::Range, MainMode::BlockEditor),
+        ];
+        for (key, header, main) in panels {
+            state.set_modes(HeaderMode::Play, MainMode::BlockEditor);
+            let event = Event::Key {
+                key,
+                mods: KeyMods::CTRL,
+                repeat: false,
+            };
+            assert!(view.handle_event(&mut state, &event), "{key:?}");
+            assert_eq!(
+                (state.header_mode(), state.main_mode()),
+                (header, main),
+                "{key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ctrl_a_switches_the_auto_advance() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        let mut view = MainView::new();
+        let before = state.spacing;
+        let event = Event::Key {
+            key: KeyCode::A,
+            mods: KeyMods::CTRL,
+            repeat: false,
+        };
+        assert!(view.handle_event(&mut state, &event));
+        assert_ne!(state.spacing, before);
     }
 
     #[test]

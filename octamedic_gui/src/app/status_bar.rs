@@ -238,6 +238,11 @@ impl StatusBar {
                 "Spacing",
             )
             .bind(
+                Key::ctrl(KeyCode::A),
+                StatusBarAction::ToggleSpacing,
+                "Spacing",
+            )
+            .bind(
                 Key::alt(KeyCode::Numpad7),
                 StatusBarAction::FirstInstrument,
                 "First instr",
