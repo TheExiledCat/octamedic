@@ -9,87 +9,23 @@ Join us on the TrackerCatz Discord server.
 
 ![OctaMEDIC](octamedic.png)
 
-**v0.0.1 is the first demo.** Someone who knows OctaMED Pro v4 can sit down, make a short song
-from samples start to finish, save it, and open it again later, here or in the real OctaMED.
-Anything that isn't there yet is ghosted in the interface, just like OctaMED greys out what
-can't be used.
+Someone who knows OctaMED Pro v4 can sit down, make a short song from samples start to finish,
+save it, and open it again later, here or in the real OctaMED. Anything that isn't there yet is
+ghosted in the interface, just like OctaMED greys out what can't be used.
 
 ## Features
 
-### The OctaMED you know
-- OctaMED Pro v4's screen, redrawn pixel for pixel: its panels, gadgets, fonts and 12-bit
-  colour palette, and its keys
-- Paula's four channels emulated, with the PAL or NTSC clock, so songs play at the speed and
-  with the character they would on an Amiga, and OctaMED's 5-8 channel player, which mixes two
-  tracks into one channel in software
-- Blocks of 4, 8, 12 and 16 tracks, in the fonts OctaMED uses for each
-- The panels on Ctrl+F1 to F10, like OctaMED's keyboard shortcuts
-
-### Songs
-- Loads MMD0 and MMD1 modules: notes, instruments and song settings
-- Saves songs as MMD1 with their instruments, which the real OctaMED opens
-- Play and continue song or block, with tempo, filter on/off and the volume command (0C), read as
-  hex or decimal
-- Clear song or clear all, and quitting asks first if there are unsaved changes
-
-### Editing
-- The block editor: notes, instruments, command digits, holds, highlights and octaves, inserting
-  and deleting notes, spaces and tracks
-- Ranges with cut, copy and paste, for tracks, blocks and selections
-- The BLOCK panel: new blocks, lines, expand and shrink, split and join, and the rest
-- The EDIT panel: track mutes, keypad maps, octaves, line spacing, SPACE=DEL and cursor advance
-- The RANGE and TRANS panels: volume slides, chords, transposing, and changing or swapping notes
-  and instruments
-- Sequence editing: inserting and deleting entries and changing their blocks
-
-### Instruments
-- Loads WAV, MP3, FLAC, IFF and raw samples, converted to 8-bit mono the way an Amiga plays them
-- The sample editor: ranges, zoom, cut, copy and paste, reverse, mix, freehand drawing, loops,
-  pitch and rate changes, and playing a range
-- Volume, transpose, finetune, hold and decay
-- Saves instruments as raw, IFF or WAV
-
-### MIDI
-- The MIDI page: MIDI ACTIVE, INPUT, SEND SYNC and EXT SYNC switches, NO MIDI and channels 1 to 16
-  for each instrument (saved with the song), and a CONFIG dialog for the ports and a timing offset
-- Plays and records notes from a MIDI keyboard
-- Sends each instrument's notes on its channel, with start, continue and stop, and 24 clock pulses
-  a beat when SEND SYNC is on. The 0C command sets a MIDI note's velocity, like OctaMED. The
-  messages go to the debug console (Ctrl+`)
-- Ports are picked by name, and the timing offset moves the MIDI earlier or later than the sound
-
-### Files
-- The FILES screen's browser, with shortcuts you add yourself
-- NEW makes a folder in the one you're in, and the two trash can buttons delete the selected file
-  or the current folder, each after asking
-- Right-click a file to hear it before loading it, at a volume set in `config.toml`
-
-### Beyond the original
-- Undo and redo in the block editor (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z)
-- Renders songs to WAV, from the GUI or the command line
-- Picks the sound device and can mix to mono (VOL's OUTPUT), and the device to record from (VOL's
-  INPUT)
-- Switches between PAL and NTSC (Ctrl+F12)
-- CRT style screen filters (Ctrl+F11): scanlines, chroma, VHS wobble, colour, curvature, vignette
-  and noise, in any order and each with its own settings
-- Remembers all of these between runs, in [config.toml](docs/CONFIG.md)
+- OctaMED Pro v4's screen redrawn pixel for pixel, with Paula emulated for the PAL or NTSC clock
+- Loads MMD0 and MMD1 modules, and saves MMD1 songs the real OctaMED opens
+- The block editor and its panels, 4 to 16 tracks, and the 5-8 channel player
+- A sample editor, with sampling from an input
+- MIDI in and out, with a more accurate clock than the original
+- A file browser with previews
+- Extras: undo and redo, rendering to WAV, CRT screen filters and other quality of life features
 
 ## Planned
 
-Not in v0.0.1 yet, roughly in the order they'll come:
-
-- The EDIT panel's programmable keys
-- Sample commands besides volume, then synth commands
-- Playing synth and hybrid sounds (they're loaded and kept already)
-- The rest of the RANGE panel: spread, the other slides and note echo
-- Saving as MMD0, and MMD1 without instruments
-- Loading ProTracker and SoundTracker modules
-- The rest of MIDI: following the clock that comes in (EXT SYNC is only a switch so far), program
-  changes and the controllers on the MIDI page. Also routing tracks to audio interface outputs
-- Machine memory as a setting, so the memory readout matches your Amiga
-- Remappable keys and more settings
-- Quality of life: moving entries in the sequence, configurable line highlights, an option to type
-  instruments above 0V directly, and rendering to MP3
+What's done and what's left is in the [roadmap](ROADMAP.md).
 
 ## Installation
 
@@ -236,4 +172,4 @@ You get the newest changes this way, and also the ones that break things.
   samples, synth sounds and crash.log
 - [rustuition/README.md](rustuition/README.md) for the GUI toolkit, and
   [octamedic_gui/FRAMEWORK.md](octamedic_gui/FRAMEWORK.md) for how the editor uses it
-- [V0.0.1TARGETS.md](V0.0.1TARGETS.md) for what v0.0.1 set out to do
+- [ROADMAP.md](ROADMAP.md) for what's done and what's left
