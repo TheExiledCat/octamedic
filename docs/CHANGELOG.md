@@ -1,5 +1,60 @@
 # Changelog
 
+## v0.1.0 - 2026-12-09
+
+MIDI in and out, previews in the file browser, and folders you can make and delete there.
+
+### Added
+
+- The **MIDI page** works. **MIDI ACTIVE** switches MIDI on, **INPUT** listens to a MIDI keyboard
+  and **SEND SYNC** sends the clock. **NO MIDI** and the channels **1 to 16** pick where each
+  instrument's notes go. The channel is saved with the song, in OctaMED's own field, and an
+  instrument with a MIDI channel and no sample is kept even if it has no name
+- **CONFIG** on the MIDI page picks the input and output ports and a timing **offset**, and
+  changes apply as you make them. Ports are saved by name as well as number, so a keyboard that
+  comes back under a different number is still found. An unplugged port says so and stays
+  saved for when it's back. The sections are described in `docs/CONFIG.md`
+- Notes from a MIDI keyboard play the active instrument and are entered into the block editor
+  like the computer keyboard's
+- Notes out: an instrument with a channel sends its notes there, with the **0C** command as the
+  note's velocity (0 to 64 becomes 1 to 127) when it's on the same line as the note. A note ends
+  with its hold or the next note. Instruments with a channel and a
+  sample do both
+- Playing sends MIDI **start**, **continue** and **stop**, and stopping sends all notes off on
+  every channel. With SEND SYNC on it also sends the **clock**, 24 pulses a beat at any tempo
+  setting
+- The **offset** moves the MIDI earlier or later than the sound: a positive one holds the MIDI
+  back, a negative one holds the sound back, up to 200 ms either way. It only holds the sound back
+  while a MIDI output is open
+- The debug console (**Ctrl+`**) shows the MIDI going in and out, apart from the clock
+- **Previews** in the file browser: right-click a file to hear it before loading it, on a channel
+  of its own so the song keeps playing. **Preview gain** in `config.toml` sets how loud they are
+  (from -40 dB to 0)
+- The file browser's **New folder** button makes a folder in the one you're in, and the two trash
+  can buttons delete the selected file or the folder you're in, each after asking. The selected file
+  is drawn inverted, sizes show in KiB, MiB and so on, and the selected file's name slides when it's
+  too long to fit
+- Big folders open at once: the first 200 entries show immediately and the rest fill in while you
+  look
+- **Ctrl+F1 to F10** show the panels, in OctaMED's order: FILES, PLAY, INSTR, BLOCK, EDIT, MISC, VOL,
+  MIDI, TRANS and RANGE. **Ctrl+A** switches the cursor advance on and off, like the SP gadget
+- `ROADMAP.md` lists what's done and what's still to come
+
+### Fixed
+
+- On Windows, Alt+Space no longer opens the window's system menu, so it continues the block as in
+  OctaMED. F10 and tapping Alt don't open it either. Alt+F4 still closes the window
+
+### Known issues
+
+- **EXT SYNC** is only a switch, nothing follows a MIDI clock that comes in. The MIDI **preset**
+  slider and box don't do anything yet and no program changes are sent
+- With SEND SYNC on, the clock keeps going after stop, and its pulses are sent together at the
+  start of each tick rather than evenly spaced
+- In a folder with over 200 entries, adding a folder or deleting a file while another file further
+  down is selected can clear the selection
+- Ctrl+F1 to F4 are workspace shortcuts on some Linux desktops, so the desktop may take them
+
 ## v0.0.4 - 2026-11-30
 
 OctaMED's 5-8 channel player, and a block editor that shows 8, 12 and 16 tracks the way OctaMED
