@@ -25,6 +25,8 @@ mod crash_log;
 mod framework;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod system_keys;
 
 // just the file's name in the error, a whole path doesn't fit in the notification bar
 fn load_project() -> Result<OctamedicProject, String> {
@@ -131,6 +133,8 @@ fn run(
     #[cfg(target_os = "macos")]
     macos::ask_before_quitting();
     open_window(&mut ctx, mode, config.video)?;
+    #[cfg(windows)]
+    system_keys::keep_menu_closed(ctx.gfx.window());
     let app = App::new(&mut ctx, project, config, config_path, errors.to_vec())?;
     icon::set_window_icons(ctx.gfx.window())?;
     if let Err(error) = framework::system_clipboard::install() {
