@@ -96,7 +96,7 @@ const FILES: usize = 0;
 pub struct FileBrowser {
     scrollers: [ListScroller; 2],
     scrolled_folder: Option<PathBuf>,
-    // slides the selected file's name when it's too long, from the last click
+    // restarts on a click
     marquee: Marquee,
     // from the last render, for clicks
     list_areas: [Rect; 2],
@@ -529,6 +529,7 @@ fn preview_as_instrument(state: &mut AppState, file: &Path) {
 mod tests {
     use std::{
         fs,
+        ops::Range,
         time::{Duration, Instant},
     };
 
@@ -784,24 +785,31 @@ mod tests {
         return screen;
     }
 
-    // the names' part of a line, left of where the sizes start
-    fn name_pixels(screen: &Framebuffer, line: i32) -> Vec<Option<[u8; 3]>> {
+    fn line_pixels(screen: &Framebuffer, line: i32, columns: Range<i32>) -> Vec<Option<[u8; 3]>> {
         let y = SCREEN_AREA.y + LISTS_TOP + ENTRY_OFFSET[1] + line * CHAR_HEIGHT + 3;
-        return (FILE_LIST[0] + 2..FILE_LIST[0] + 150)
-            .map(|x| screen.pixel(x, y))
-            .collect();
+        return columns.map(|x| screen.pixel(x, y)).collect();
     }
 
-    #[test]
-    fn names_too_long_to_fit_slide_after_a_pause() {
+    fn name_pixels(screen: &Framebuffer, line: i32) -> Vec<Option<[u8; 3]>> {
+        return line_pixels(screen, line, FILE_LIST[0] + 2..FILE_LIST[0] + 150);
+    }
+
+    // a short file, then one whose name is too long for the list
+    fn folder_with_a_long_name(name: &str) -> (AppState, PathBuf, String) {
         let mut state = state();
-        let temp = temp_folder_with("sliding", 0);
+        let temp = temp_folder_with(name, 0);
         let long = "zabcdefghij".repeat(20);
         fs::write(temp.join("a"), [0; 10]).unwrap();
         fs::write(temp.join(&long), [0; 10]).unwrap();
         state.browser.open(&temp).unwrap();
+        return (state, temp, long);
+    }
+
+    #[test]
+    fn names_too_long_to_fit_slide_after_a_pause() {
+        let (mut state, temp, long) = folder_with_a_long_name("sliding");
         let mut browser = FileBrowser::new();
-        state.browser.select_file(Some(long.clone()));
+        state.browser.select_file(Some(long));
         let start = draw_browser(&mut browser, &mut state);
         browser.marquee.started = Instant::now() - Duration::from_millis(500);
         let waiting = draw_browser(&mut browser, &mut state);
@@ -810,18 +818,12 @@ mod tests {
         let _ = fs::remove_dir_all(&temp);
         assert_eq!(name_pixels(&start, 2), name_pixels(&waiting, 2));
         assert_ne!(name_pixels(&start, 2), name_pixels(&sliding, 2));
-        // a name that fits stays where it is
         assert_eq!(name_pixels(&start, 1), name_pixels(&sliding, 1));
     }
 
     #[test]
     fn only_the_selected_name_slides() {
-        let mut state = state();
-        let temp = temp_folder_with("sliding-selected", 0);
-        let long = "zabcdefghij".repeat(20);
-        fs::write(temp.join("a"), [0; 10]).unwrap();
-        fs::write(temp.join(&long), [0; 10]).unwrap();
-        state.browser.open(&temp).unwrap();
+        let (mut state, temp, _) = folder_with_a_long_name("sliding-selected");
         let mut browser = FileBrowser::new();
         let start = draw_browser(&mut browser, &mut state);
         browser.marquee.started = Instant::now() - Duration::from_millis(2500);
@@ -834,19 +836,14 @@ mod tests {
     fn sizes_are_shown_in_kib_and_mib() {
         let mut state = state();
         let temp = temp_folder_with("sizes", 0);
-        // the same to the tenth of a KiB, so only a rounded size draws them alike
         fs::write(temp.join("a"), vec![0; 2048]).unwrap();
         fs::write(temp.join("b"), vec![0; 2049]).unwrap();
         state.browser.open(&temp).unwrap();
         let mut browser = FileBrowser::new();
         let screen = draw_browser(&mut browser, &mut state);
         let _ = fs::remove_dir_all(&temp);
-        let size_pixels = |line: i32| {
-            let y = SCREEN_AREA.y + LISTS_TOP + ENTRY_OFFSET[1] + line * CHAR_HEIGHT + 3;
-            return (FILE_LIST[0] + FILE_LIST[1] - 80..FILE_LIST[0] + FILE_LIST[1])
-                .map(|x| screen.pixel(x, y))
-                .collect::<Vec<_>>();
-        };
+        let right_edge = FILE_LIST[0] + FILE_LIST[1];
+        let size_pixels = |line| line_pixels(&screen, line, right_edge - 80..right_edge);
         assert_eq!(size_pixels(1), size_pixels(2));
     }
 
