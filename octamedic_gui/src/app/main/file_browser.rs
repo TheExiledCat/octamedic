@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use bytesize::ByteSize;
 use rustuition::{
@@ -24,6 +27,7 @@ use crate::{
     },
     framework::{
         event::Event,
+        marquee::Marquee,
         widgets::{Button, Dialog, ReorderableList},
     },
 };
@@ -95,6 +99,11 @@ const FILES: usize = 0;
 pub struct FileBrowser {
     scrollers: [ListScroller; 2],
     scrolled_folder: Option<PathBuf>,
+    // the selected file's name slides when it's too long, from when the selection or the folder
+    // last changed
+    marquee: Marquee,
+    marquee_started: Instant,
+    marquee_selected: Option<String>,
     // from the last render, for clicks
     list_areas: [Rect; 2],
     // not hooked up to anything yet
@@ -109,6 +118,9 @@ impl FileBrowser {
         return Self {
             scrollers: [ListScroller::new(), ListScroller::new()],
             scrolled_folder: None,
+            marquee: Marquee::default(),
+            marquee_started: Instant::now(),
+            marquee_selected: None,
             list_areas: [Rect::default(); 2],
             add_shortcut: Button::new(EDIT_SHORTCUTS).font(fonts::LABEL),
             new_folder: Button::new(picture(&NEW_FOLDER_ICON))
@@ -147,13 +159,19 @@ impl FileBrowser {
 impl Gadget<AppState, Event> for FileBrowser {
     fn update(&mut self, state: &mut AppState) {
         let browser = &state.browser;
-        if self.scrolled_folder.as_deref() != Some(browser.path()) {
+        let folder_changed = self.scrolled_folder.as_deref() != Some(browser.path());
+        if folder_changed {
             self.scrollers[FILES].first_visible_entry = 0;
             self.scrolled_folder = Some(browser.path().to_path_buf());
         }
         let totals = [file_entry_count(browser), browser.shortcuts().len()];
         for (scroller, total) in self.scrollers.iter_mut().zip(totals) {
             scroller.update(state, total);
+        }
+        let selected = state.browser.selected_file();
+        if folder_changed || selected != self.marquee_selected.as_deref() {
+            self.marquee_selected = selected.map(str::to_owned);
+            self.marquee_started = Instant::now();
         }
     }
 
@@ -210,7 +228,8 @@ impl Gadget<AppState, Event> for FileBrowser {
             scroller.list_area = list;
             let shown = &entries[scroller.first_visible_entry.min(entries.len())..];
             let selected = state.browser.selected_file().filter(|_| index == FILES);
-            render_entries(painter, list, inside, shown, selected);
+            let sliding = (&self.marquee, self.marquee_started.elapsed());
+            render_entries(painter, list, inside, shown, selected, sliding);
             let scroller_area = Rect::new(list.right(), list.y, SCROLLER_WIDTH, height);
             scroller.render(state, scroller_area, entries.len(), painter);
         }
@@ -473,6 +492,7 @@ fn render_entries(
     inside: Rect,
     entries: &[Entry],
     selected: Option<&str>,
+    (marquee, elapsed): (&Marquee, Duration),
 ) {
     let [x, y] = ENTRY_OFFSET;
     for (line, entry) in entries.iter().enumerate() {
@@ -494,7 +514,7 @@ fn render_entries(
         }
         let mut name_right = inside.right();
         if let Some(bytes) = entry.bytes() {
-            let bytes = bytes.to_string();
+            let bytes = ByteSize(bytes).to_string();
             let bytes_x = list.right() - SIZE_RIGHT_MARGIN - text_width(&bytes);
             painter.clipped(inside, |painter| {
                 painter.text(bytes_x, top, &bytes, text_pen)
@@ -502,8 +522,14 @@ fn render_entries(
             name_right = bytes_x - CHAR_WIDTH;
         }
         let name_area = Rect::new(inside.x, inside.y, name_right - inside.x, inside.h);
+        let name_x = list.x + x;
+        let overflow = text_width(&entry.text) - (name_area.right() - name_x);
+        let slid = match is_selected {
+            true => marquee.offset(overflow, elapsed),
+            false => 0,
+        };
         painter.clipped(name_area.intersection(inside), |painter| {
-            painter.text(list.x + x, top, &entry.text, text_pen);
+            painter.text(name_x - slid, top, &entry.text, text_pen);
         });
     }
 }
@@ -758,6 +784,80 @@ mod tests {
         }
         let end = FILE_LIST[0] + FILE_LIST[1] - 6;
         assert_eq!(after.pixel(end, y), after.pixel(x, y));
+    }
+
+    fn draw_browser(browser: &mut FileBrowser, state: &mut AppState) -> Framebuffer {
+        let mut screen = Framebuffer::new(640, 256);
+        browser.update(state);
+        let mut painter = Painter::new(&mut screen, &state.palette);
+        browser.render(state, SCREEN_AREA, &mut painter);
+        return screen;
+    }
+
+    // the names' part of a line, left of where the sizes start
+    fn name_pixels(screen: &Framebuffer, line: i32) -> Vec<Option<[u8; 3]>> {
+        let y = SCREEN_AREA.y + LISTS_TOP + ENTRY_OFFSET[1] + line * CHAR_HEIGHT + 3;
+        return (FILE_LIST[0] + 2..FILE_LIST[0] + 150)
+            .map(|x| screen.pixel(x, y))
+            .collect();
+    }
+
+    #[test]
+    fn names_too_long_to_fit_slide_after_a_pause() {
+        let mut state = state();
+        let temp = temp_folder_with("sliding", 0);
+        let long = "zabcdefghij".repeat(20);
+        fs::write(temp.join("a"), [0; 10]).unwrap();
+        fs::write(temp.join(&long), [0; 10]).unwrap();
+        state.browser.open(&temp).unwrap();
+        let mut browser = FileBrowser::new();
+        state.browser.select_file(Some(long.clone()));
+        let start = draw_browser(&mut browser, &mut state);
+        browser.marquee_started = Instant::now() - Duration::from_millis(500);
+        let waiting = draw_browser(&mut browser, &mut state);
+        browser.marquee_started = Instant::now() - Duration::from_millis(2500);
+        let sliding = draw_browser(&mut browser, &mut state);
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!(name_pixels(&start, 2), name_pixels(&waiting, 2));
+        assert_ne!(name_pixels(&start, 2), name_pixels(&sliding, 2));
+        // a name that fits stays where it is
+        assert_eq!(name_pixels(&start, 1), name_pixels(&sliding, 1));
+    }
+
+    #[test]
+    fn only_the_selected_name_slides() {
+        let mut state = state();
+        let temp = temp_folder_with("sliding-selected", 0);
+        let long = "zabcdefghij".repeat(20);
+        fs::write(temp.join("a"), [0; 10]).unwrap();
+        fs::write(temp.join(&long), [0; 10]).unwrap();
+        state.browser.open(&temp).unwrap();
+        let mut browser = FileBrowser::new();
+        let start = draw_browser(&mut browser, &mut state);
+        browser.marquee_started = Instant::now() - Duration::from_millis(2500);
+        let later = draw_browser(&mut browser, &mut state);
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!(name_pixels(&start, 2), name_pixels(&later, 2));
+    }
+
+    #[test]
+    fn sizes_are_shown_in_kib_and_mib() {
+        let mut state = state();
+        let temp = temp_folder_with("sizes", 0);
+        // the same to the tenth of a KiB, so only a rounded size draws them alike
+        fs::write(temp.join("a"), vec![0; 2048]).unwrap();
+        fs::write(temp.join("b"), vec![0; 2049]).unwrap();
+        state.browser.open(&temp).unwrap();
+        let mut browser = FileBrowser::new();
+        let screen = draw_browser(&mut browser, &mut state);
+        let _ = fs::remove_dir_all(&temp);
+        let size_pixels = |line: i32| {
+            let y = SCREEN_AREA.y + LISTS_TOP + ENTRY_OFFSET[1] + line * CHAR_HEIGHT + 3;
+            return (FILE_LIST[0] + FILE_LIST[1] - 80..FILE_LIST[0] + FILE_LIST[1])
+                .map(|x| screen.pixel(x, y))
+                .collect::<Vec<_>>();
+        };
+        assert_eq!(size_pixels(1), size_pixels(2));
     }
 
     #[test]
