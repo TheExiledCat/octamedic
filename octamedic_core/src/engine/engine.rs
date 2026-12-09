@@ -258,9 +258,13 @@ impl OctamedicEngine {
         }
     }
 
-    // holds the sound back `sound_delay` frames, with silence in front of it
+    // holds the sound back `sound_delay` frames, with silence in front of it. only with MIDI going
+    // out, since without it there's nothing to line the sound up with
     fn delay_sound(&mut self, out: &mut [f32], channels: usize) {
-        let held = self.sound_delay * channels;
+        let held = match self.midi_output {
+            Some(_) => self.sound_delay * channels,
+            None => 0,
+        };
         if held == 0 {
             self.delayed_sound.clear();
             return;
@@ -1910,6 +1914,20 @@ mod tests {
         commands.send(EngineCommand::SetMidiOffset(0)).unwrap();
         run(&mut engine, 1);
         assert_eq!(sent.try_iter().collect::<Vec<_>>(), [vec![0x90, 48, 127]]);
+    }
+
+    #[test]
+    fn a_negative_offset_does_nothing_without_a_midi_output() {
+        let first_sound = |offset: i32| {
+            let (mut engine, commands, _) = midi_engine(|_| {});
+            commands.send(EngineCommand::SetMidiOutput(None)).unwrap();
+            commands.send(EngineCommand::SetMidiOffset(offset)).unwrap();
+            play_note(&commands, 0);
+            let out = run(&mut engine, 200);
+            return out.iter().position(|&sample| sample != 0.0);
+        };
+        assert!(first_sound(0).is_some());
+        assert_eq!(first_sound(-30), first_sound(0));
     }
 
     #[test]

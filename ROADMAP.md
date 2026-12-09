@@ -54,7 +54,8 @@ the original never had. A ticked box is finished.
 ### MIDI
 - [x] The MIDI page, with ports chosen by name
 - [x] Notes in from a MIDI keyboard
-- [x] Instrument channels and presets, notes out, velocity from 0C
+- [x] Instrument channels, notes out, velocity from 0C
+- [ ] Presets (the slider on the MIDI page doesn't do anything yet)
 - [x] Start, continue, stop and the clock out, with SEND SYNC and the offset
 - [ ] Following the clock that comes in (EXT SYNC is only a switch so far)
 - [ ] Program changes and the controllers on the MIDI page
