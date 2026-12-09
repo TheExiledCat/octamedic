@@ -1,7 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
-};
+use std::path::{Path, PathBuf};
 
 use bytesize::ByteSize;
 use rustuition::{
@@ -99,11 +96,8 @@ const FILES: usize = 0;
 pub struct FileBrowser {
     scrollers: [ListScroller; 2],
     scrolled_folder: Option<PathBuf>,
-    // the selected file's name slides when it's too long, from when the selection or the folder
-    // last changed
+    // slides the selected file's name when it's too long, from the last click
     marquee: Marquee,
-    marquee_started: Instant,
-    marquee_selected: Option<String>,
     // from the last render, for clicks
     list_areas: [Rect; 2],
     // not hooked up to anything yet
@@ -119,8 +113,6 @@ impl FileBrowser {
             scrollers: [ListScroller::new(), ListScroller::new()],
             scrolled_folder: None,
             marquee: Marquee::default(),
-            marquee_started: Instant::now(),
-            marquee_selected: None,
             list_areas: [Rect::default(); 2],
             add_shortcut: Button::new(EDIT_SHORTCUTS).font(fonts::LABEL),
             new_folder: Button::new(picture(&NEW_FOLDER_ICON))
@@ -141,14 +133,17 @@ impl FileBrowser {
         ));
     }
 
-    fn click(&self, state: &mut AppState, pos: Point, button: MouseButton) -> bool {
+    fn click(&mut self, state: &mut AppState, pos: Point, button: MouseButton) -> bool {
         let Some((list, index)) = self.entry_under(pos) else {
             return false;
         };
         let lists = list_entries(&state.browser);
         if let Some(entry) = lists[list].get(index) {
             match button {
-                MouseButton::Left => entry.target.clone().click(state),
+                MouseButton::Left => {
+                    entry.target.clone().click(state);
+                    self.marquee.restart();
+                }
                 MouseButton::Right => entry.target.clone().preview(state),
             }
         }
@@ -159,19 +154,13 @@ impl FileBrowser {
 impl Gadget<AppState, Event> for FileBrowser {
     fn update(&mut self, state: &mut AppState) {
         let browser = &state.browser;
-        let folder_changed = self.scrolled_folder.as_deref() != Some(browser.path());
-        if folder_changed {
+        if self.scrolled_folder.as_deref() != Some(browser.path()) {
             self.scrollers[FILES].first_visible_entry = 0;
             self.scrolled_folder = Some(browser.path().to_path_buf());
         }
         let totals = [file_entry_count(browser), browser.shortcuts().len()];
         for (scroller, total) in self.scrollers.iter_mut().zip(totals) {
             scroller.update(state, total);
-        }
-        let selected = state.browser.selected_file();
-        if folder_changed || selected != self.marquee_selected.as_deref() {
-            self.marquee_selected = selected.map(str::to_owned);
-            self.marquee_started = Instant::now();
         }
     }
 
@@ -228,8 +217,7 @@ impl Gadget<AppState, Event> for FileBrowser {
             scroller.list_area = list;
             let shown = &entries[scroller.first_visible_entry.min(entries.len())..];
             let selected = state.browser.selected_file().filter(|_| index == FILES);
-            let sliding = (&self.marquee, self.marquee_started.elapsed());
-            render_entries(painter, list, inside, shown, selected, sliding);
+            render_entries(painter, list, inside, shown, selected, &self.marquee);
             let scroller_area = Rect::new(list.right(), list.y, SCROLLER_WIDTH, height);
             scroller.render(state, scroller_area, entries.len(), painter);
         }
@@ -492,7 +480,7 @@ fn render_entries(
     inside: Rect,
     entries: &[Entry],
     selected: Option<&str>,
-    (marquee, elapsed): (&Marquee, Duration),
+    marquee: &Marquee,
 ) {
     let [x, y] = ENTRY_OFFSET;
     for (line, entry) in entries.iter().enumerate() {
@@ -523,9 +511,8 @@ fn render_entries(
         }
         let name_area = Rect::new(inside.x, inside.y, name_right - inside.x, inside.h);
         let name_x = list.x + x;
-        let overflow = text_width(&entry.text) - (name_area.right() - name_x);
         let slid = match is_selected {
-            true => marquee.offset(overflow, elapsed),
+            true => marquee.offset(name_area.right() - name_x, text_width(&entry.text)),
             false => 0,
         };
         painter.clipped(name_area.intersection(inside), |painter| {
@@ -540,7 +527,10 @@ fn preview_as_instrument(state: &mut AppState, file: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
 
     use octamedic_core::{data::project::OctamedicProject, engine::handle::EngineHandle};
     use rustuition::target::Framebuffer;
@@ -813,9 +803,9 @@ mod tests {
         let mut browser = FileBrowser::new();
         state.browser.select_file(Some(long.clone()));
         let start = draw_browser(&mut browser, &mut state);
-        browser.marquee_started = Instant::now() - Duration::from_millis(500);
+        browser.marquee.started = Instant::now() - Duration::from_millis(500);
         let waiting = draw_browser(&mut browser, &mut state);
-        browser.marquee_started = Instant::now() - Duration::from_millis(2500);
+        browser.marquee.started = Instant::now() - Duration::from_millis(2500);
         let sliding = draw_browser(&mut browser, &mut state);
         let _ = fs::remove_dir_all(&temp);
         assert_eq!(name_pixels(&start, 2), name_pixels(&waiting, 2));
@@ -834,7 +824,7 @@ mod tests {
         state.browser.open(&temp).unwrap();
         let mut browser = FileBrowser::new();
         let start = draw_browser(&mut browser, &mut state);
-        browser.marquee_started = Instant::now() - Duration::from_millis(2500);
+        browser.marquee.started = Instant::now() - Duration::from_millis(2500);
         let later = draw_browser(&mut browser, &mut state);
         let _ = fs::remove_dir_all(&temp);
         assert_eq!(name_pixels(&start, 2), name_pixels(&later, 2));

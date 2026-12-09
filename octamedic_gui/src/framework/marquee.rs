@@ -1,11 +1,12 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Slides text that's too long for its space: waits, scrolls to the end, waits again, and snaps
-/// back to the start.
+/// back to the start. Starts from the beginning again on `restart`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marquee {
     pub pause: Duration,
     pub pixels_per_second: u32,
+    pub started: Instant,
 }
 
 impl Default for Marquee {
@@ -13,13 +14,23 @@ impl Default for Marquee {
         return Self {
             pause: Duration::from_secs(1),
             pixels_per_second: 40,
+            started: Instant::now(),
         };
     }
 }
 
 impl Marquee {
-    /// How far left to draw the text, `elapsed` after it began, when `overflow` pixels don't fit.
-    pub fn offset(&self, overflow: i32, elapsed: Duration) -> i32 {
+    pub fn restart(&mut self) {
+        self.started = Instant::now();
+    }
+
+    /// How far left to draw content `content_width` wide in a viewport `viewport_width` wide.
+    pub fn offset(&self, viewport_width: i32, content_width: i32) -> i32 {
+        return self.offset_after(viewport_width, content_width, self.started.elapsed());
+    }
+
+    pub fn offset_after(&self, viewport_width: i32, content_width: i32, elapsed: Duration) -> i32 {
+        let overflow = content_width - viewport_width;
         if overflow <= 0 {
             return 0;
         }
@@ -45,21 +56,21 @@ mod tests {
     #[test]
     fn text_that_fits_stays_put() {
         let marquee = Marquee::default();
-        assert_eq!(marquee.offset(0, at(5.0)), 0);
-        assert_eq!(marquee.offset(-3, at(5.0)), 0);
+        assert_eq!(marquee.offset_after(100, 100, at(5.0)), 0);
+        assert_eq!(marquee.offset_after(100, 40, at(5.0)), 0);
     }
 
     #[test]
     fn it_waits_scrolls_waits_and_snaps_back() {
         let marquee = Marquee::default();
-        // 80 pixels at 40 a second takes 2 seconds, so a cycle is 1 + 2 + 1
-        assert_eq!(marquee.offset(80, at(0.0)), 0);
-        assert_eq!(marquee.offset(80, at(0.9)), 0);
-        assert_eq!(marquee.offset(80, at(2.0)), 40);
-        assert_eq!(marquee.offset(80, at(3.0)), 80);
-        assert_eq!(marquee.offset(80, at(3.9)), 80);
-        assert_eq!(marquee.offset(80, at(4.1)), 0);
-        assert_eq!(marquee.offset(80, at(5.0)), 0);
-        assert_eq!(marquee.offset(80, at(6.0)), 40);
+        // 80 pixels too wide at 40 a second takes 2 seconds, so a cycle is 1 + 2 + 1
+        assert_eq!(marquee.offset_after(100, 180, at(0.0)), 0);
+        assert_eq!(marquee.offset_after(100, 180, at(0.9)), 0);
+        assert_eq!(marquee.offset_after(100, 180, at(2.0)), 40);
+        assert_eq!(marquee.offset_after(100, 180, at(3.0)), 80);
+        assert_eq!(marquee.offset_after(100, 180, at(3.9)), 80);
+        assert_eq!(marquee.offset_after(100, 180, at(4.1)), 0);
+        assert_eq!(marquee.offset_after(100, 180, at(5.0)), 0);
+        assert_eq!(marquee.offset_after(100, 180, at(6.0)), 40);
     }
 }
