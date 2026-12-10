@@ -6,7 +6,7 @@ documentation) covers, and how OctaMED's own files and samples work.
 ## config.toml and crash.log
 
 Both are in the config folder (`files::get_config_directory_root`). [CONFIG.md](CONFIG.md) has where
-that is and every setting in `config.toml`; it's loaded and saved by `app/config.rs`.
+that is and every setting in `config.toml`; it's loaded and saved by the `octamedic_config` crate.
 
 `shortcuts.toml` is in the same folder, loaded and saved by `app/files/shortcuts.rs`, and is also
 described in [CONFIG.md](CONFIG.md#shortcutstoml). Each shortcut's `priority` is its index in the

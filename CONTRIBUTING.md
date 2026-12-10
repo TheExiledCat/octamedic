@@ -9,7 +9,12 @@ The crates:
 - `octamedic_core` is the song model and the playback engine (`OctamedicEngine`). Most of the work
   right now happens here.
 - `mmd_cli` is a REPL for loading, inspecting and playing `.mmd` files (audio through `cpal`).
-- `octamedic_gui` is the editor, on ggez.
+- `octamedic_gui` is the editor. It draws on the graphics card through ggez, or in software
+  through softbuffer.
+- `octamedic_config` has the config types, loading and saving `config.toml`, and where the config
+  folder is. The editor and the configurer share it.
+- `octamedic_configurer` is `octamedic-configurer`, the terminal settings app that ships next to
+  the editor.
 - `rustuition` is the Amiga style GUI library the editor is built on (gadgets, Topaz, the
   palette). It doesn't know about OctaMEDIC and will get its own repo at some point, so keep
   anything OctaMED specific in `octamedic_gui`.

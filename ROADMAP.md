@@ -85,6 +85,8 @@ the original never had. A ticked box is finished.
 - [x] New folder, delete file and delete folder in the file browser
 - [x] A browser that shows a big folder while it's still loading
 - [x] Settings kept in `config.toml`
+- [x] A software renderer for machines without a usable graphics card
+- [x] `octamedic-configurer`, a terminal app for editing the settings
 
 ### To do
 - [ ] Undo for block list changes (new, insert, delete, split, join)

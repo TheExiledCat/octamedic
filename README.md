@@ -166,6 +166,8 @@ You get the newest changes this way, and also the ones that break things.
 - `mmd`: reads and writes OctaMED's MMD files
 - `mmd_cli`: the command line tool, for inspecting, playing and rendering modules
 - `octamedic_core`: the song model and the playback engine
+- `octamedic_config`: the config file types, loading and saving, shared by the editor and configurer
+- `octamedic_configurer`: a terminal app for changing the settings
 - `octamedic_gui`: the editor
 - `octamedic_util`: small helpers shared by the other crates
 - `rustuition`: an Amiga style GUI toolkit recreating AmigaOS's Intuition look
