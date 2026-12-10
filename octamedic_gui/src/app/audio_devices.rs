@@ -1,18 +1,17 @@
+use octamedic_config::{INPUT_GAIN_RANGE, PREVIEW_GAIN_RANGE};
 use octamedic_core::devices::{AudioDevice, input_devices, output_devices};
 use rustuition::gadgets::dialog::{Checkbox, Cycle, Dropdown, NumberField};
 
 use crate::{
     app::{
         files::load_instrument::{CHANNELS, DEFAULT_CHANNEL},
-        state::{AppState, PREVIEW_GAIN_RANGE},
+        state::AppState,
     },
     framework::{event::Event, widgets::Dialog},
 };
 
 // first in the list, before the devices
 const DEFAULT_DEVICE: &str = "Default";
-// what INPUT's gain goes from and to, in decibels: down for a hot input, up for a quiet one
-const GAIN_RANGE: [f32; 2] = [-20.0, 30.0];
 // device names can be long, like ALSA's plugins
 pub(crate) const WIDTH: i32 = 560;
 // what fits in the dropdown at WIDTH
@@ -65,7 +64,7 @@ fn input_dialog(state: &AppState, devices: Vec<AudioDevice>) -> Dialog {
         .position(|&(_, channel)| channel == state.input_channel())
         .unwrap_or(DEFAULT_CHANNEL);
     let channel = dialog.add_field(Cycle::new("Channel:", &channel_names).chosen(channel_chosen));
-    let [least, most] = GAIN_RANGE;
+    let [least, most] = INPUT_GAIN_RANGE;
     let gain_field = NumberField::new("Gain (dB):", least, most, 1.0).value(state.input_gain());
     let gain = dialog.add_field(gain_field);
     let hear =

@@ -66,7 +66,11 @@ If OctaMEDIC won't open, or closes straight away, on older Intel graphics, an ol
 Mac from before 2012, switch to the software renderer. It draws the screen without using the
 graphics card, so it works on machines the normal way can't.
 
-Add this line to `config.toml` ([CONFIG.md](CONFIG.md#graphics) says where it is):
+The easiest way is `octamedic-configurer`, which is in the same folder as the app and works even
+when the app won't open. Open it, pick **Graphics**, choose **Software**, press `S` to save, then
+start OctaMEDIC from the same screen ([CONFIG.md](CONFIG.md) says more about it).
+
+Or add this line to `config.toml` ([CONFIG.md](CONFIG.md#graphics) says where it is):
 
 ```toml
 graphics = "software"
@@ -89,8 +93,6 @@ OCTAMEDIC_GRAPHICS=software ./octamedic_gui
 You can tell it's on because the window title says "software". It's slower than the normal way,
 and the screen filters are worked out by the processor, so on an old machine they can make it
 choppy. Turn them off if it does.
-
-<!-- the configurer can be mentioned here once it exists -->
 
 Please add your `crash.log` and graphics card to
 [issue #53](https://github.com/TheExiledCat/octamedic/issues/53), so it can be fixed for everyone.

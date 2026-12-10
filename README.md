@@ -85,9 +85,16 @@ The CLI needs the same the first time.
 2. Run it:
 
    ```sh
-   chmod +x octamedic_gui   # if the zip didn't keep it executable
+   chmod +x octamedic_gui octamedic-configurer   # if the zip didn't keep it executable
    ./octamedic_gui
    ```
+
+### Changing settings without the app
+
+The zip also has `octamedic-configurer`, a small program that opens in a terminal window and lets
+you change the settings from a menu, including the graphics backend. It's the way to fix an app
+that won't open. Keep it in the same folder as OctaMEDIC (on a Mac, next to `OctaMEDIC.app`),
+because it has a button that starts the app. See [docs/CONFIG.md](docs/CONFIG.md).
 
 ### Opening a module
 
@@ -121,7 +128,8 @@ A few keys that aren't in the original:
 ## Configuration
 
 Settings are saved in `config.toml` as you change them in the app: the video standard, the sound
-device, mono, and the screen filters. The graphics backend is set there too, by hand. The FILES
+device, mono, and the screen filters. The graphics backend is set with `octamedic-configurer`, the
+settings program in the zip, or by hand in the file. The FILES
 screen's own shortcuts are in `shortcuts.toml`, next to it.
 [docs/CONFIG.md](docs/CONFIG.md) says where they are and what every setting does.
 

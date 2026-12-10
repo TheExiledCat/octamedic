@@ -13,7 +13,15 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 const FOLDER_ROOT_NAME: &str = "octamedic";
 const CONFIG_FILE_NAME: &str = "config.toml";
 
+pub use octamedic_core::midi::MAX_OFFSET_MS;
+
 pub const DEFAULT_VIDEO: VideoStandard = VideoStandard::Pal;
+
+/// What the output's preview gain goes from and to, in decibels.
+pub const PREVIEW_GAIN_RANGE: [f32; 2] = [-40.0, 0.0];
+
+/// What the input's gain goes from and to, in decibels: down for a hot input, up for a quiet one.
+pub const INPUT_GAIN_RANGE: [f32; 2] = [-20.0, 30.0];
 
 pub fn get_config_directory_root() -> Option<PathBuf> {
     return dirs::config_local_dir().map(|dir| dir.join(FOLDER_ROOT_NAME));

@@ -6,6 +6,7 @@ use std::{
 };
 
 use mmd::{mmd::module::SONG_TRACKS, utility::note::SEMITONES_PER_OCTAVE};
+use octamedic_config::PREVIEW_GAIN_RANGE;
 use octamedic_core::{
     amiga::{clock::VideoStandard, paula::PlayerMode},
     data::{
@@ -311,8 +312,6 @@ fn port_id(devices: Vec<MidiDevice>, saved: &SavedMidiPort) -> Result<String, Mi
         .map(|device| device.id.clone())
         .ok_or(MidiError::NoSuchDevice);
 }
-
-pub const PREVIEW_GAIN_RANGE: [f32; 2] = [-40.0, 0.0];
 
 // a config file can say anything, a number that isn't one is the loudest
 fn within_preview_range(gain: f32) -> f32 {
