@@ -2,13 +2,79 @@ use std::{
     collections::BTreeMap,
     fmt, fs, io,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     str::FromStr,
+    thread,
 };
 
 use octamedic_core::{amiga::clock::VideoStandard, import::sample::SampleChannel};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::app::{DEFAULT_VIDEO, files};
+const FOLDER_ROOT_NAME: &str = "octamedic";
+const CONFIG_FILE_NAME: &str = "config.toml";
+
+pub const DEFAULT_VIDEO: VideoStandard = VideoStandard::Pal;
+
+pub fn get_config_directory_root() -> Option<PathBuf> {
+    return dirs::config_local_dir().map(|dir| dir.join(FOLDER_ROOT_NAME));
+}
+
+pub fn get_config_file_path() -> io::Result<PathBuf> {
+    return config_file(CONFIG_FILE_NAME);
+}
+
+pub fn config_file(name: &str) -> io::Result<PathBuf> {
+    let root = get_config_directory_root().ok_or_else(|| missing("config"))?;
+    return Ok(root.join(name));
+}
+
+pub fn missing(folder: &str) -> io::Error {
+    return io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("couldn't find the {folder} folder"),
+    );
+}
+
+pub fn open_in_file_manager(folder: &Path) -> io::Result<()> {
+    let mut command = file_manager_command(folder)?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // reap it so it doesn't stay a zombie
+    thread::spawn(move || child.wait());
+    return Ok(());
+}
+
+#[cfg(windows)]
+fn file_manager_command(folder: &Path) -> io::Result<Command> {
+    let mut command = Command::new("explorer");
+    command.arg(folder);
+    return Ok(command);
+}
+
+#[cfg(target_os = "macos")]
+fn file_manager_command(folder: &Path) -> io::Result<Command> {
+    let mut command = Command::new("open");
+    command.arg(folder);
+    return Ok(command);
+}
+
+// xdg-open usually can't open folders on WSL
+#[cfg(not(any(windows, target_os = "macos")))]
+fn file_manager_command(folder: &Path) -> io::Result<Command> {
+    if std::env::var_os("WSL_DISTRO_NAME").is_none() {
+        let mut command = Command::new("xdg-open");
+        command.arg(folder);
+        return Ok(command);
+    }
+    let output = Command::new("wslpath").arg("-w").arg(folder).output()?;
+    let windows_path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let mut command = Command::new("explorer.exe");
+    command.arg(windows_path);
+    return Ok(command);
+}
 
 /// Persisted configuration, saved in `config.toml` between runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,7 +352,7 @@ impl Config {
     /// yet. Returns the config, its path if found, and any error from reading or parsing so
     /// startup can report it.
     pub fn load() -> LoadedConfig {
-        let path = match files::get_config_file_path() {
+        let path = match get_config_file_path() {
             Ok(path) => path,
             Err(error) => {
                 return LoadedConfig {

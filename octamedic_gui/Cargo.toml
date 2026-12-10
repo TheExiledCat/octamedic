@@ -8,6 +8,7 @@ rust-version.workspace = true
 octamedic_util = {path="../octamedic_util"}
 mmd = {path="../mmd"}
 octamedic_core = {path="../octamedic_core"}
+octamedic_config = {path="../octamedic_config"}
 rustuition = { path = "../rustuition", features = ["ggez"] }
 ggez = { version = "0.9.3", default-features = false }
 dirs = "6.0.0"

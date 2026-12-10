@@ -7,7 +7,6 @@ pub mod audio_devices;
 pub mod block_range;
 pub mod chord;
 pub mod clipboard;
-pub mod config;
 pub mod copyright_bar;
 pub mod cursor;
 pub mod debug_console;
@@ -32,7 +31,7 @@ pub mod title_bar;
 pub mod transpose;
 pub mod window_shape;
 
-pub const DEFAULT_VIDEO: VideoStandard = VideoStandard::Pal;
+pub use octamedic_config as config;
 
 // NTSC is the PAL screen with the bottom cut off, so the footer goes first
 pub const fn screen(video: VideoStandard) -> Screen {

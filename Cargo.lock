@@ -2428,6 +2428,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "octamedic_config"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "octamedic_core",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "octamedic_core"
 version = "0.1.0"
 dependencies = [
@@ -2453,6 +2463,7 @@ dependencies = [
  "log",
  "mmd",
  "objc2 0.6.4",
+ "octamedic_config",
  "octamedic_core",
  "octamedic_util",
  "rustuition",

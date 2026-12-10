@@ -1043,6 +1043,7 @@ fn track_text(cell: &OctamedicPatternTrack) -> String {
 
 #[cfg(test)]
 mod tests {
+    use octamedic_config::DEFAULT_VIDEO;
     use octamedic_core::{
         data::{
             command::{CommandId, SET_VOLUME},
@@ -1056,7 +1057,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        app::{DEFAULT_VIDEO, screen, state::screen_palette},
+        app::{screen, state::screen_palette},
         framework::keys::KeyMods,
     };
 
