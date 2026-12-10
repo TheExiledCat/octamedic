@@ -1,6 +1,5 @@
 use std::{fs, path::Path, rc::Rc};
 
-use ggez::input::keyboard::KeyMods;
 use octamedic_core::{
     amiga::paula::PlayerMode,
     data::instrument::{OctamedicInstrument, OctamedicSample},
@@ -21,7 +20,10 @@ use rustuition::gadgets::dialog::{Checkbox, Cycle, DialogResult, Field, Label, T
 
 use crate::{
     app::state::AppState,
-    framework::widgets::{Dialog, DialogFields},
+    framework::{
+        keys::KeyMods,
+        widgets::{Dialog, DialogFields},
+    },
 };
 
 // tried in order, raw takes anything so it's last
@@ -256,7 +258,6 @@ fn describe(decoded: &DecodedSample) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::{KeyCode, KeyMods};
     use octamedic_core::{
         data::{
             instrument::{InstrumentKind, SampleOctaves},
@@ -267,7 +268,10 @@ mod tests {
     use rustuition::gadget::Gadget;
 
     use super::*;
-    use crate::framework::event::Event;
+    use crate::framework::{
+        event::Event,
+        keys::{KeyCode, KeyMods},
+    };
 
     fn wav(channels: u16, sample_rate: u32, frames: u32) -> Vec<u8> {
         let block = channels * 2;

@@ -5,8 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ggez::input::keyboard::KeyMods;
 use mmd::{mmd::module::SONG_TRACKS, utility::note::SEMITONES_PER_OCTAVE};
+use octamedic_config::{Config, PREVIEW_GAIN_RANGE, SavedMidiPort};
 use octamedic_core::{
     amiga::{clock::VideoStandard, paula::PlayerMode},
     data::{
@@ -38,7 +38,6 @@ use crate::{
         block_range::{BlockRange, Cell},
         chord::HeldChord,
         clipboard::Clipboard,
-        config::{Config, SavedMidiPort},
         cursor::EditCursor,
         files::{browser::Browser, load_instrument::play_decoded_preview, preview::PreviewWorker},
         history::History,
@@ -47,7 +46,7 @@ use crate::{
         prompt::Prompt,
         screen_filters::ScreenFilters,
     },
-    framework::{event::MouseButton, widgets::Dialog},
+    framework::{event::MouseButton, keys::KeyMods, widgets::Dialog},
 };
 
 const NOTIFICATION_DURATION: Duration = Duration::from_secs(2);
@@ -312,8 +311,6 @@ fn port_id(devices: Vec<MidiDevice>, saved: &SavedMidiPort) -> Result<String, Mi
         .map(|device| device.id.clone())
         .ok_or(MidiError::NoSuchDevice);
 }
-
-pub const PREVIEW_GAIN_RANGE: [f32; 2] = [-40.0, 0.0];
 
 // a config file can say anything, a number that isn't one is the loudest
 fn within_preview_range(gain: f32) -> f32 {
@@ -2160,13 +2157,12 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::KeyCode;
     use octamedic_core::data::pattern::{DEFAULT_LINES, MAX_LINES};
 
     use super::*;
     use crate::{
         app::{prompt, screen_filters::FilterKind},
-        framework::event::Event,
+        framework::{event::Event, keys::KeyCode},
     };
 
     fn state() -> AppState {
@@ -2231,7 +2227,7 @@ mod tests {
         assert_eq!(unsaved.song().name(), "changed");
         let yes = Event::Key {
             key: KeyCode::Y,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         assert!(prompt::handle_event(&mut unsaved, &yes));

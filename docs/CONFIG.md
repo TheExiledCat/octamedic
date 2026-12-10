@@ -5,6 +5,26 @@ defaults the first time the app starts, and saved again whenever you change a se
 so you rarely need to edit it by hand. Close the app before you do, or it may write over your
 changes.
 
+## The easiest way to change settings
+
+The zip has a second program, `octamedic-configurer` (`octamedic-configurer.exe` on Windows). Open
+it and it shows the settings in a terminal window: the graphics backend, the video standard, the
+sound devices, MIDI ports and the screen filters. Move with the arrow keys or the mouse, press
+Enter to change something and `S` to save. Each setting has a line of explanation under the list.
+You can also open the settings folder from it, and start OctaMEDIC when you're done.
+
+Some things to know:
+
+- Close OctaMEDIC first. It writes `config.toml` when it closes, which would overwrite what you
+  saved.
+- Changes apply the next time OctaMEDIC starts.
+- It looks for OctaMEDIC in its own folder, so keep the two together. If it doesn't find it, the
+  start button is greyed out, and everything else still works.
+- If `config.toml` is broken, it says so and offers to start from the defaults. The old file is
+  kept as `config.toml.bak`.
+- It doesn't change the keyboard shortcuts yet, and it can't reorder the screen filters or change
+  their values, only turn them on and off. Edit the file for those.
+
 ## Where it is
 
 | System | Folder |
@@ -117,6 +137,7 @@ then OpenGL. If the window stays white or closes as soon as it opens, try anothe
 | `"vulkan"` | Windows and Linux, with a Vulkan driver |
 | `"gl"` | Windows and Linux |
 | `"metal"` | macOS |
+| `"software"` | Anything. Draws without the graphics card, so it's slower, and screen filters run on the processor |
 
 The `OCTAMEDIC_GRAPHICS` environment variable takes the same values and wins over the file, to try
 one without editing it. On Windows, from a Command Prompt in the folder you unzipped:

@@ -9,7 +9,12 @@ The crates:
 - `octamedic_core` is the song model and the playback engine (`OctamedicEngine`). Most of the work
   right now happens here.
 - `mmd_cli` is a REPL for loading, inspecting and playing `.mmd` files (audio through `cpal`).
-- `octamedic_gui` is the editor, on ggez.
+- `octamedic_gui` is the editor. It draws on the graphics card through ggez, or in software
+  through softbuffer.
+- `octamedic_config` has the config types, loading and saving `config.toml`, and where the config
+  folder is. The editor and the configurer share it.
+- `octamedic_configurer` is `octamedic-configurer`, the terminal settings app that ships next to
+  the editor.
 - `rustuition` is the Amiga style GUI library the editor is built on (gadgets, Topaz, the
   palette). It doesn't know about OctaMEDIC and will get its own repo at some point, so keep
   anything OctaMED specific in `octamedic_gui`.
@@ -55,6 +60,18 @@ Keep functions small. Doc comments on internal stuff aren't needed, only when th
 obvious from the code.
 
 Branch off `main` and say in the PR what changed and why.
+
+## Adding a setting
+
+A new setting in `config.toml` needs more than the field in `octamedic_config`:
+
+- **The configurer:** add it to `octamedic_configurer` (the `Setting` enum and `SETTINGS` in
+  `src/app.rs`, with its section, label and help text), so people who can't open the app can still
+  change it. Check that saving there keeps it, and that the file's other keys still survive.
+- **Its limits:** a value with a range (a gain, an offset) gets its constants in `octamedic_config`,
+  so the app and the configurer share one definition.
+- **The docs:** [docs/CONFIG.md](docs/CONFIG.md), and [docs/SUPPORT.md](docs/SUPPORT.md) if it helps
+  someone whose app won't start.
 
 ## Using AI
 

@@ -397,7 +397,7 @@ mod tests {
     fn type_key(panel: &mut Transpose, state: &mut AppState, character: char) {
         let event = Event::Text {
             character,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
         assert!(panel.handle_event(state, &event));
@@ -467,7 +467,7 @@ mod tests {
         click(&mut panel, &mut state, NOTE_TO);
         let typed = Event::Text {
             character: 'x',
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
         assert!(!panel.handle_event(&mut state, &typed));

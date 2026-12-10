@@ -1,7 +1,9 @@
-use ggez::input::keyboard::KeyMods;
 use rustuition::rect::{Point, Rect};
 
-use crate::framework::event::{Event, MouseButton};
+use crate::framework::{
+    event::{Event, MouseButton},
+    keys::KeyMods,
+};
 
 /// The mouse on the sample editor's waveform. A press there is followed until its button's let go,
 /// wherever the mouse goes in between, so a drag can carry on past the waveform's edges.

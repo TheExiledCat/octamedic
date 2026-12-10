@@ -63,7 +63,6 @@ octamedic_gui.exe
 If `dx12` doesn't help, try `vulkan` or `gl`. The one that works can go in `config.toml`
 as `graphics = "dx12"` ([docs/CONFIG.md](docs/CONFIG.md)). Either way, please add your
 `crash.log` and graphics card to [issue #53](https://github.com/TheExiledCat/octamedic/issues/53).
-graphics card.
 
 ### macOS
 
@@ -86,9 +85,16 @@ The CLI needs the same the first time.
 2. Run it:
 
    ```sh
-   chmod +x octamedic_gui   # if the zip didn't keep it executable
+   chmod +x octamedic_gui octamedic-configurer   # if the zip didn't keep it executable
    ./octamedic_gui
    ```
+
+### Changing settings without the app
+
+The zip also has `octamedic-configurer`, a small program that opens in a terminal window and lets
+you change the settings from a menu, including the graphics backend. It's the way to fix an app
+that won't open. Keep it in the same folder as OctaMEDIC (on a Mac, next to `OctaMEDIC.app`),
+because it has a button that starts the app. See [docs/CONFIG.md](docs/CONFIG.md).
 
 ### Opening a module
 
@@ -122,7 +128,8 @@ A few keys that aren't in the original:
 ## Configuration
 
 Settings are saved in `config.toml` as you change them in the app: the video standard, the sound
-device, mono, and the screen filters. The graphics backend is set there too, by hand. The FILES
+device, mono, and the screen filters. The graphics backend is set with `octamedic-configurer`, the
+settings program in the zip, or by hand in the file. The FILES
 screen's own shortcuts are in `shortcuts.toml`, next to it.
 [docs/CONFIG.md](docs/CONFIG.md) says where they are and what every setting does.
 
@@ -159,6 +166,8 @@ You get the newest changes this way, and also the ones that break things.
 - `mmd`: reads and writes OctaMED's MMD files
 - `mmd_cli`: the command line tool, for inspecting, playing and rendering modules
 - `octamedic_core`: the song model and the playback engine
+- `octamedic_config`: the config file types, loading and saving, shared by the editor and configurer
+- `octamedic_configurer`: a terminal app for changing the settings
 - `octamedic_gui`: the editor
 - `octamedic_util`: small helpers shared by the other crates
 - `rustuition`: an Amiga style GUI toolkit recreating AmigaOS's Intuition look

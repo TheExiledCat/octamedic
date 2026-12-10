@@ -7,10 +7,11 @@ adds on top, in `src/framework/`, and how OctaMED's screens in `src/app/` are pu
 ## What the app adds
 
 - `framework/event.rs`: the app's `Event`, rustuition's mouse events plus `Wheel`, `Key` and
-  `Text` from ggez. It implements `PointerEvent`, so rustuition's gadgets take it as is. `Wheel`
-  is ggez's raw delta, left for each handler to interpret.
+  `Text`. The runner makes them from its window's events, with the app's own `KeyCode` and
+  `KeyMods` (`framework/keys.rs`). It implements `PointerEvent`, so rustuition's gadgets take it as
+  is. `Wheel` is the runner's raw delta, left for each handler to interpret.
 - `framework/wheel.rs`: `WheelLines`, owned by handlers that scroll by lines. Wheel delta to whole
-  lines, capped at one line per event since ggez doesn't separate wheel and trackpad deltas.
+  lines, capped at one line per event since the runners don't separate wheel and trackpad deltas.
 - `framework/widgets/mod.rs`: `Button` and `Slider` aliases with `AppState` and `Event` filled in.
   Use these rather than rustuition's, so handlers know they get an `AppState`. App gadgets
   implement `Gadget<AppState, Event>`. Make text boxes with `widgets::textbox()`, which draws the
@@ -58,6 +59,15 @@ let keys = Keymap::new("editor")
 
 Implement `KeyActions` (`keymap`, `perform`, `describe`) on the gadget and call
 `self.dispatch(state, event)` from `handle_event`. Ids are `scope.action`, e.g. `editor.up`.
+
+## Runners
+
+`App` (`app/app.rs`) knows nothing about ggez. It talks to its window through the `Host` trait, and
+a runner owns the window and the event loop: `ggez_runner.rs` draws on the graphics card, and
+`software.rs` draws with softbuffer. `main.rs` picks one from `graphics` in `config.toml` or
+`OCTAMEDIC_GRAPHICS` (`"software"` for the second). The runner turns its window's keys and
+modifiers into `KeyCode` and `KeyMods` (`from_winit` and `from_ggez_mods` in `framework/keys.rs`)
+before the app sees them, so no ggez types go past it.
 
 ## The app
 
@@ -319,7 +329,7 @@ While it's on, the note keys held down together go on the cursor's track and the
 of it picked with SELECT: 0 to F, one note each; notes past the last of them are dropped. In edit
 mode they're entered on the cursor's line and the cursor waits on the next chord track, and out of
 it they're only played, on those tracks so they sound together. A key's repeats aren't more notes.
-`App` ends the chord once every key but the modifiers is up (ggez's key ups don't reach the
+`App` ends the chord once every key but the modifiers is up (key ups don't reach the
 gadgets), and with RST on the cursor then goes back to the chord's first track and down by the line
 add. Shift+Return enters holds on every track of the last chord.
 

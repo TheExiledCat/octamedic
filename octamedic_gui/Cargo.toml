@@ -8,6 +8,7 @@ rust-version.workspace = true
 octamedic_util = {path="../octamedic_util"}
 mmd = {path="../mmd"}
 octamedic_core = {path="../octamedic_core"}
+octamedic_config = {path="../octamedic_config"}
 rustuition = { path = "../rustuition", features = ["ggez"] }
 ggez = { version = "0.9.3", default-features = false }
 dirs = "6.0.0"
@@ -23,6 +24,7 @@ image = { version = "0.24", default-features = false, features = ["png"] }
 log = "0.4"
 # for text boxes' copy and paste. no image support, only text is copied
 arboard = { version = "3", default-features = false }
+softbuffer = "0.3.4"
 
 [target.'cfg(windows)'.dependencies]
 # for the crash alert; dirs and fs4 build this windows-sys already

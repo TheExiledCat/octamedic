@@ -1,18 +1,12 @@
 use std::{
+    collections::HashSet,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-use ggez::{
-    Context, GameError, GameResult,
-    event::{EventHandler, MouseButton},
-    graphics::{Canvas, Color, DrawParam, Image, ImageFormat, Sampler},
-    input::{
-        keyboard::{KeyCode, KeyInput, KeyMods},
-        mouse,
-    },
-    winit::dpi::PhysicalSize,
-};
+use ggez::winit::{dpi::PhysicalSize, window::Window};
+use image::ImageError;
+use octamedic_config::Config;
 use octamedic_core::{
     amiga::clock::VideoStandard, data::project::OctamedicProject, engine::handle::EngineHandle,
 };
@@ -22,41 +16,49 @@ use rustuition::{
     painter::Painter,
     rect::{Point, Rect},
     screen::{ScaleMode, Viewport},
-    target::{BatchedCanvas, Framebuffer, RenderTarget, Rgba},
+    target::{Framebuffer, RenderTarget, Rgba},
 };
 
 #[cfg(target_os = "macos")]
 use crate::macos;
 use crate::{
     app::{
-        config::Config, keypad, main_view::MainView, prompt, screen, state::AppState,
-        window_shape::WindowShape,
+        keypad, main_view::MainView, prompt, screen, state::AppState, window_shape::WindowShape,
     },
     framework::{
         dialog_stack::DialogStack,
         event::{self, Event, Wheel},
         key_repeat::KeyRepeat,
         keymap::amiga_mods,
+        keys::{KeyCode, KeyMods},
     },
 };
 
-const CURSOR: &[u8] = include_bytes!("../../assets/cursor.png");
+pub const CURSOR: &[u8] = include_bytes!("../../assets/cursor.png");
 
 // the pointer sprite's pixels are twice as wide as the screen's
-const CURSOR_SCALE: [f32; 2] = [2.0, 1.0];
+pub const CURSOR_SCALE: [f32; 2] = [2.0, 1.0];
 // the most a filter that bends the picture gets the screen enlarged each way. More than the window
 // shows would only be squeezed out again
 const MAX_FILTER_SCALE: i32 = 2;
 
+/// What the app needs from the window and event loop it runs in.
+pub trait Host {
+    fn window(&self) -> &Window;
+    /// The inside of the window, in physical pixels.
+    fn drawable_size(&self) -> [f32; 2];
+    fn set_title(&mut self, title: &str);
+    fn request_quit(&mut self);
+    fn fps(&self) -> f64;
+}
+
+/// The app, whichever runner it's in. Mouse positions given to it are physical window pixels.
 pub struct App {
     state: AppState,
     main: MainView,
     dialogs: DialogStack,
     presses: Presses,
-    // native res, scaled up into the window
-    screen: Image,
     video: VideoStandard,
-    cursor: Image,
     // painted into the screen in memory when it's filtered
     cursor_pixels: CursorPixels,
     scale_mode: ScaleMode,
@@ -64,6 +66,10 @@ pub struct App {
     window_shape: WindowShape,
     // in screen pixels
     pointer: Point,
+    // in window pixels, for the wheel, which doesn't say where it is
+    window_pointer: [f32; 2],
+    mods: KeyMods,
+    held_keys: HashSet<KeyCode>,
     next_frame: Instant,
     // text input events don't say whether the key is repeating
     key_repeated: bool,
@@ -81,32 +87,39 @@ pub struct App {
 impl App {
     /// `errors` are from starting up, before there was a window to show them in.
     pub fn new(
-        ctx: &mut Context,
+        drawable_size: [f32; 2],
         project: OctamedicProject,
         config: Config,
         config_path: Option<PathBuf>,
         errors: Vec<String>,
-    ) -> GameResult<Self> {
-        mouse::set_cursor_hidden(ctx, true);
+    ) -> Result<Self, ImageError> {
         // no audio device, run silent instead of bailing
         let mut state =
             AppState::with_config(project, EngineHandle::disconnected(), config, config_path);
         let audio = state.open_audio();
+        let mut app = Self::with_state(state, drawable_size)?;
+        app.state
+            .report_startup_errors(errors.into_iter().chain(audio.err()).collect());
+        return Ok(app);
+    }
+
+    fn with_state(state: AppState, drawable_size: [f32; 2]) -> Result<Self, ImageError> {
         let video = state.video();
         let mut app = Self {
             state,
             main: MainView::new(),
             dialogs: DialogStack::default(),
             presses: Presses::default(),
-            screen: screen_image(ctx, video),
             video,
-            cursor: Image::from_bytes(ctx, CURSOR)?,
             cursor_pixels: CursorPixels::decode(CURSOR)?,
             // fills the window at any size, not just whole steps
             scale_mode: ScaleMode::Fit,
             viewport: Viewport::default(),
-            window_shape: WindowShape::new(drawable_size(ctx)),
+            window_shape: WindowShape::new(drawable_size),
             pointer: Point::new(0, 0),
+            window_pointer: [0.0, 0.0],
+            mods: KeyMods::NONE,
+            held_keys: HashSet::new(),
             next_frame: Instant::now(),
             key_repeated: false,
             prompt_took_key: false,
@@ -115,30 +128,43 @@ impl App {
             repeat_held_back: false,
             alts_held: [false; 2],
         };
-        app.fit_viewport(ctx);
-        app.state
-            .report_startup_errors(errors.into_iter().chain(audio.err()).collect());
+        app.fit_viewport(drawable_size);
         return Ok(app);
+    }
+
+    pub fn video(&self) -> VideoStandard {
+        return self.video;
+    }
+
+    /// Where the screen goes in the window.
+    pub fn viewport(&self) -> Viewport {
+        return self.viewport;
+    }
+
+    /// The app's own pointer, in screen pixels.
+    pub fn pointer(&self) -> Point {
+        return self.pointer;
+    }
+
+    pub fn filters_on(&self) -> bool {
+        return self.state.screen_filters.is_active();
     }
 
     // vsync is off, frames get paced to the PAL or NTSC rate by hand. fixed schedule so
     // oversleeping doesn't pile up, a late frame just restarts it, no catching up
-    fn wait_for_next_frame(&mut self) {
-        self.next_frame += Duration::from_secs(1) / self.video.clock().frame_rate;
+    pub fn wait_for_next_frame(&mut self) {
         let now = Instant::now();
-        match self.next_frame.checked_duration_since(now) {
-            Some(rest) => std::thread::sleep(rest),
-            None => self.next_frame = now,
-        }
+        let period = Duration::from_secs(1) / self.video.clock().frame_rate;
+        self.next_frame = next_frame_time(self.next_frame, period, now);
+        std::thread::sleep(self.next_frame.saturating_duration_since(now));
     }
 
-    fn fit_viewport(&mut self, ctx: &Context) {
-        self.viewport = screen(self.video).viewport(drawable_size(ctx), self.scale_mode);
+    fn fit_viewport(&mut self, drawable_size: [f32; 2]) {
+        self.viewport = screen(self.video).viewport(drawable_size, self.scale_mode);
     }
 
     // a windowed window goes back to the screen's shape once it's been resized
-    fn keep_window_shape(&mut self, ctx: &Context) {
-        let window = ctx.gfx.window();
+    fn keep_window_shape(&mut self, window: &Window) {
         let free = !window.is_maximized() && window.fullscreen().is_none();
         let limit = window.current_monitor().map(|monitor| {
             let (outer, inner, area) = (window.outer_size(), window.inner_size(), monitor.size());
@@ -168,16 +194,14 @@ impl App {
         macos::set_unsaved(!self.state.is_saved());
     }
 
-    fn follow_video(&mut self, ctx: &Context) {
+    fn follow_video(&mut self, drawable_size: [f32; 2]) {
         if self.state.video() == self.video {
             return;
         }
         self.video = self.state.video();
-        self.screen = screen_image(ctx, self.video);
-        self.fit_viewport(ctx);
+        self.fit_viewport(drawable_size);
         // NTSC's screen is a different shape
-        self.window_shape
-            .resized(Instant::now(), drawable_size(ctx));
+        self.window_shape.resized(Instant::now(), drawable_size);
     }
 
     fn track_alt(&mut self, key: KeyCode, held: bool) {
@@ -203,256 +227,206 @@ impl App {
         );
     }
 
-    fn mouse_event(&mut self, ctx: &Context, x: f32, y: f32, event: impl FnOnce(Point) -> Event) {
-        self.state.mouse_mods = self.with_amiga(ctx.keyboard.active_mods());
+    fn mouse_event(&mut self, x: f32, y: f32, event: impl FnOnce(Point) -> Event) {
+        self.state.mouse_mods = self.with_amiga(self.mods);
         self.pointer = screen(self.video).to_screen(self.viewport, [x, y]);
         self.dispatch(event(self.pointer));
     }
 
-    // painted in memory instead of straight onto the GPU, so the filters get the finished pixels.
-    // Curvature gets them enlarged as far as the window shows, so it doesn't drop whole rows and
-    // columns
-    fn filtered_screen(&mut self, ctx: &Context, area: Rect) -> Image {
+    /// The finished screen with the pointer, through the filters when they're on.
+    pub fn paint_frame(&mut self) -> Framebuffer {
+        let area = screen(self.video).rect();
         let mut frame = Framebuffer::new(area.w, area.h);
-        {
-            let mut painter = Painter::new(&mut frame, &self.state.palette);
-            self.main.render(&self.state, area, &mut painter);
-            self.dialogs.render(&self.state, area, &mut painter);
-        }
+        self.paint(&mut frame);
         self.cursor_pixels.paint(&mut frame, self.pointer);
+        // curvature gets the pixels enlarged as far as the window shows, so it doesn't drop whole
+        // rows and columns
         let shown = [
             self.viewport.w / area.w as f32,
             self.viewport.h / area.h as f32,
         ];
         let finer = shown.map(|scale| (scale.floor() as i32).clamp(1, MAX_FILTER_SCALE));
-        let frame = self.state.screen_filters.apply(frame, finer);
-        return Image::from_pixels(
-            ctx,
-            &frame.to_rgba(),
-            ImageFormat::Rgba8UnormSrgb,
-            frame.width() as u32,
-            frame.height() as u32,
-        );
+        return self.state.screen_filters.apply(frame, finer);
     }
 
-    // the picture to show: the screen, or with filters on a bigger filtered copy of it
-    fn render_screen(&mut self, ctx: &mut Context) -> GameResult<Image> {
+    /// The screens and dialogs, without the pointer.
+    pub fn paint(&mut self, target: &mut dyn RenderTarget) {
         let area = screen(self.video).rect();
-        if self.state.screen_filters.is_active() {
-            return Ok(self.filtered_screen(ctx, area));
-        }
-        let mut canvas = Canvas::from_image(ctx, self.screen.clone(), Color::BLACK);
-        canvas.set_sampler(Sampler::nearest_clamp());
-        {
-            let mut target = BatchedCanvas::new(&ctx.gfx, &mut canvas, area);
-            let mut painter = Painter::new(&mut target, &self.state.palette);
-            self.main.render(&self.state, area, &mut painter);
-            self.dialogs.render(&self.state, area, &mut painter);
-        }
-        // after the batched fills are flushed, so it's on top
-        let Point { x, y } = self.pointer;
-        let cursor = DrawParam::new()
-            .dest([x as f32, y as f32])
-            .scale(CURSOR_SCALE);
-        canvas.draw(&self.cursor, cursor);
-        canvas.finish(ctx)?;
-        return Ok(self.screen.clone());
+        let mut painter = Painter::new(target, &self.state.palette);
+        self.main.render(&self.state, area, &mut painter);
+        self.dialogs.render(&self.state, area, &mut painter);
     }
-}
 
-impl EventHandler for App {
-    fn update(&mut self, ctx: &mut Context) -> GameResult {
-        ctx.gfx.set_window_title(&format!(
-            "OctaMEDIC ({} {:.0} Hz) ",
-            self.video,
-            ctx.time.fps()
-        ));
+    /// Once a frame, before it's painted.
+    pub fn update(&mut self, host: &mut impl Host) {
+        let title = format!("OctaMEDIC ({} {:.0} Hz) ", self.video, host.fps());
+        host.set_title(&title);
         self.state.update();
         self.state.screen_filters.advance_frame();
         self.main.update(&mut self.state);
         self.dialogs.update(&mut self.state);
-        self.follow_video(ctx);
-        self.keep_window_shape(ctx);
+        self.follow_video(host.drawable_size());
+        self.keep_window_shape(host.window());
         #[cfg(target_os = "macos")]
         self.ask_about_menu_quit();
         if self.state.exit_requested {
             self.state.flush_config();
-            ctx.request_quit();
+            host.request_quit();
         }
-        return Ok(());
     }
 
-    fn draw(&mut self, ctx: &mut Context) -> GameResult {
-        let picture = self.render_screen(ctx)?;
-        let mut frame = Canvas::from_frame(ctx, Color::BLACK);
-        frame.set_sampler(Sampler::nearest_clamp());
-        let Viewport { x, y, w, h } = self.viewport;
-        frame.draw(
-            &picture,
-            DrawParam::new()
-                .dest([x, y])
-                .scale([w / picture.width() as f32, h / picture.height() as f32]),
-        );
-        frame.finish(ctx)?;
-        self.wait_for_next_frame();
-        return Ok(());
+    /// The inside of the window changed size. `drawable_size` is in physical pixels.
+    pub fn resized(&mut self, drawable_size: [f32; 2]) {
+        self.fit_viewport(drawable_size);
+        self.window_shape.resized(Instant::now(), drawable_size);
     }
 
-    fn resize_event(&mut self, ctx: &mut Context, _width: f32, _height: f32) -> GameResult {
-        self.fit_viewport(ctx);
-        self.window_shape
-            .resized(Instant::now(), drawable_size(ctx));
-        return Ok(());
+    pub fn mouse_moved(&mut self, x: f32, y: f32) {
+        self.window_pointer = [x, y];
+        self.mouse_event(x, y, |pos| Event::MouseMove { pos });
     }
 
-    fn mouse_motion_event(
-        &mut self,
-        ctx: &mut Context,
-        x: f32,
-        y: f32,
-        _dx: f32,
-        _dy: f32,
-    ) -> GameResult {
-        self.mouse_event(ctx, x, y, |pos| Event::MouseMove { pos });
-        return Ok(());
-    }
-
-    fn mouse_button_down_event(
-        &mut self,
-        ctx: &mut Context,
-        button: MouseButton,
-        x: f32,
-        y: f32,
-    ) -> GameResult {
+    /// At the pointer, which is at `x`, `y` now. A touch is the left button.
+    pub fn mouse_button(&mut self, button: event::MouseButton, pressed: bool, x: f32, y: f32) {
+        self.window_pointer = [x, y];
         // presses in the bars around the screen would land on its edge
-        if !self.viewport.contains([x, y]) {
-            return Ok(());
+        if pressed && !self.viewport.contains([x, y]) {
+            return;
         }
-        if let Some(button) = mouse_button(button) {
-            if button == event::MouseButton::Right {
-                self.state.right_button_held = true;
-            }
-            self.mouse_event(ctx, x, y, |pos| Event::MouseDown { pos, button });
+        if button == event::MouseButton::Right {
+            self.state.right_button_held = pressed;
         }
-        return Ok(());
+        self.mouse_event(x, y, |pos| match pressed {
+            true => Event::MouseDown { pos, button },
+            false => Event::MouseUp { pos, button },
+        });
     }
 
-    fn mouse_button_up_event(
-        &mut self,
-        ctx: &mut Context,
-        button: MouseButton,
-        x: f32,
-        y: f32,
-    ) -> GameResult {
-        if let Some(button) = mouse_button(button) {
-            if button == event::MouseButton::Right {
-                self.state.right_button_held = false;
-            }
-            self.mouse_event(ctx, x, y, |pos| Event::MouseUp { pos, button });
-        }
-        return Ok(());
-    }
-
-    fn mouse_wheel_event(&mut self, ctx: &mut Context, x: f32, y: f32) -> GameResult {
-        let pointer = ctx.mouse.position();
+    /// `delta` is lines from a mouse wheel but logical pixels from a trackpad, so winit's
+    /// `PixelDelta` needs turning into logical pixels with the window's scale factor first.
+    pub fn wheel(&mut self, delta: [f32; 2]) {
+        let [x, y] = self.window_pointer;
         // like presses, the bars around the screen would land on its edge
-        if self.viewport.contains([pointer.x, pointer.y]) {
-            let delta = [x, y];
-            self.mouse_event(ctx, pointer.x, pointer.y, |pos| {
-                Event::Wheel(Wheel { pos, delta })
-            });
+        if self.viewport.contains([x, y]) {
+            self.mouse_event(x, y, |pos| Event::Wheel(Wheel { pos, delta }));
         }
-        return Ok(());
     }
 
-    // true cancels the quit
-    fn quit_event(&mut self, _ctx: &mut Context) -> GameResult<bool> {
-        return Ok(!quit_now(&mut self.state));
+    /// The window's close button, or quitting once `Host::request_quit` was called. False keeps
+    /// the window open, while it asks about unsaved changes.
+    pub fn close_requested(&mut self) -> bool {
+        return quit_now(&mut self.state);
     }
 
-    fn key_down_event(
-        &mut self,
-        _ctx: &mut Context,
-        input: KeyInput,
-        repeated: bool,
-    ) -> GameResult {
-        self.key_repeated = repeated;
-        let Some(key) = input.keycode else {
-            return Ok(());
+    /// The modifiers the system says are held, as winit's `ModifiersChanged` gives them.
+    pub fn modifiers_changed(&mut self, mods: KeyMods) {
+        self.mods = mods;
+    }
+
+    /// `key` is `None` for a key winit has no code for, which still says whether the text it types
+    /// repeats. `repeat` is worked out like ggez does: the same scancode pressed again without a
+    /// release in between.
+    pub fn key_down(&mut self, key: Option<KeyCode>, repeat: bool) {
+        self.key_repeated = repeat;
+        let Some(key) = key else {
+            return;
         };
+        self.hold_key(key, true);
         self.track_alt(key, true);
-        if key == KeyCode::Capital && !repeated {
+        if key == KeyCode::Capital && !repeat {
             self.state.caps_lock.flip();
         }
         let now = Instant::now();
         let delay = self.state.video().clock().key_repeat_delay;
-        self.repeat_held_back = repeated && !self.key_repeat.allows_repeat(key, now, delay);
+        self.repeat_held_back = repeat && !self.key_repeat.allows_repeat(key, now, delay);
         if self.repeat_held_back {
-            return Ok(());
+            return;
         }
-        if !repeated {
+        if !repeat {
             self.key_repeat.pressed(key, now);
         }
         let event = Event::Key {
             key,
-            mods: self.with_amiga(input.mods),
-            repeat: repeated,
+            mods: self.with_amiga(self.mods),
+            repeat,
         };
         self.prompt_took_key = self.state.prompt.is_some();
         self.drop_keypad_char = keypad::is_keypad(key) && !self.state.typing;
         self.dispatch(event);
-        return Ok(());
     }
 
-    fn key_up_event(&mut self, ctx: &mut Context, input: KeyInput) -> GameResult {
-        if let Some(key) = input.keycode {
-            self.key_repeat.released(key);
-            self.track_alt(key, false);
-            if !holding_other_keys(ctx, key) {
-                self.state.end_chord();
+    /// The window lost focus, so no key or button it was holding will be let go of here.
+    pub fn focus_lost(&mut self) {
+        self.held_keys.clear();
+        self.alts_held = [false; 2];
+        self.key_repeat = KeyRepeat::default();
+        self.repeat_held_back = false;
+        self.mods = KeyMods::NONE;
+        self.state.end_chord();
+        self.state.right_button_held = false;
+        for button in [event::MouseButton::Left, event::MouseButton::Right] {
+            if *self.presses.pressed_on(button) != PressedOn::Other {
+                let pos = self.pointer;
+                self.dispatch(Event::MouseUp { pos, button });
             }
         }
-        return Ok(());
     }
 
-    fn text_input_event(&mut self, ctx: &mut Context, character: char) -> GameResult {
+    pub fn key_up(&mut self, key: Option<KeyCode>) {
+        let Some(key) = key else {
+            return;
+        };
+        self.hold_key(key, false);
+        self.key_repeat.released(key);
+        self.track_alt(key, false);
+        if !self.holding_other_keys(key) {
+            self.state.end_chord();
+        }
+    }
+
+    /// A typed character, after the key press that typed it.
+    pub fn text(&mut self, character: char) {
         // the letter of a key that answered a prompt isn't typed as well
         if self.repeat_held_back || self.prompt_took_key || self.drop_keypad_char {
-            return Ok(());
+            return;
         }
-        let shift = ctx.keyboard.active_mods().contains(KeyMods::SHIFT);
+        let shift = self.mods.contains(KeyMods::SHIFT);
         if let Some(caps_lock) = caps_lock_from_letter(character, shift) {
             self.state.caps_lock = caps_lock;
         }
         self.dispatch(Event::Text {
             character,
-            mods: self.with_amiga(ctx.keyboard.active_mods()),
+            mods: self.with_amiga(self.mods),
             repeat: self.key_repeated,
         });
-        return Ok(());
+    }
+
+    // like ggez, a modifier key's own press and release change the modifiers, without waiting
+    // for the system to say so
+    fn hold_key(&mut self, key: KeyCode, held: bool) {
+        if held {
+            self.held_keys.insert(key);
+        } else {
+            self.held_keys.remove(&key);
+        }
+        if let Some(modifier) = key.modifier() {
+            self.mods = match held {
+                true => self.mods | modifier,
+                false => self.mods - modifier,
+            };
+        }
+    }
+
+    fn holding_other_keys(&self, released: KeyCode) -> bool {
+        return self
+            .held_keys
+            .iter()
+            .any(|&key| key != released && key.modifier().is_none());
     }
 }
 
-fn holding_other_keys(ctx: &Context, released: KeyCode) -> bool {
-    return ctx
-        .keyboard
-        .pressed_keys()
-        .iter()
-        .any(|&key| key != released && !is_modifier(key));
-}
-
-fn is_modifier(key: KeyCode) -> bool {
-    return matches!(
-        key,
-        KeyCode::LShift
-            | KeyCode::RShift
-            | KeyCode::LControl
-            | KeyCode::RControl
-            | KeyCode::LAlt
-            | KeyCode::RAlt
-            | KeyCode::LWin
-            | KeyCode::RWin
-    );
+pub fn next_frame_time(previous: Instant, period: Duration, now: Instant) -> Instant {
+    return (previous + period).max(now);
 }
 
 // every quit ends up here: QUIT and Ctrl+Q once they've asked about unsaved changes, and the
@@ -541,14 +515,6 @@ fn caps_lock_from_letter(character: char, shift: bool) -> Option<bool> {
     return Some(character.is_uppercase() != shift);
 }
 
-fn mouse_button(button: MouseButton) -> Option<event::MouseButton> {
-    return match button {
-        MouseButton::Left => Some(event::MouseButton::Left),
-        MouseButton::Right => Some(event::MouseButton::Right),
-        _ => None,
-    };
-}
-
 // the pointer sprite as RGBA pixels, so it can go through the filters with the rest of the screen
 struct CursorPixels {
     width: i32,
@@ -556,10 +522,8 @@ struct CursorPixels {
 }
 
 impl CursorPixels {
-    fn decode(png: &[u8]) -> GameResult<Self> {
-        let decoded = image::load_from_memory(png)
-            .map_err(|error| GameError::ResourceLoadError(error.to_string()))?
-            .to_rgba8();
+    fn decode(png: &[u8]) -> Result<Self, ImageError> {
+        let decoded = image::load_from_memory(png)?.to_rgba8();
         return Ok(Self {
             width: decoded.width() as i32,
             rgba: decoded.pixels().map(|pixel| pixel.0).collect(),
@@ -579,31 +543,19 @@ impl CursorPixels {
     }
 }
 
-fn screen_image(ctx: &Context, video: VideoStandard) -> Image {
-    let screen = screen(video);
-    return Image::new_canvas_image(
-        ctx,
-        ctx.gfx.surface_format(),
-        screen.width as u32,
-        screen.height as u32,
-        1,
-    );
-}
-
-fn drawable_size(ctx: &Context) -> [f32; 2] {
-    let (width, height) = ctx.gfx.drawable_size();
-    return [width, height];
-}
-
 #[cfg(test)]
 mod tests {
     use rustuition::rect::Rect;
 
     use super::*;
-    use crate::app::{
-        mode::{HeaderMode, MainMode},
-        prompt::Prompt,
-        state::SamplingMode,
+    use crate::{
+        app::{
+            chord::HeldChord,
+            mode::{HeaderMode, MainMode},
+            prompt::Prompt,
+            state::SamplingMode,
+        },
+        framework::keymap::AMIGA,
     };
 
     fn mouse(down: bool, x: i32, y: i32) -> Event {
@@ -646,7 +598,7 @@ mod tests {
         assert_eq!(screens.events, [press, release]);
         let key = Event::Key {
             key: KeyCode::Space,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         route(&mut state, &mut screens, &key);
@@ -717,7 +669,7 @@ mod tests {
         route(&mut state, &mut main, mouse(false, 170, 22));
         let no = Event::Key {
             key: KeyCode::N,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         route(&mut state, &mut main, no);
@@ -783,7 +735,7 @@ mod tests {
     fn answer(state: &mut AppState, key: KeyCode) {
         let event = Event::Key {
             key,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         assert!(prompt::handle_event(state, &event));
@@ -805,5 +757,163 @@ mod tests {
         // the yes doesn't ask again
         assert!(quit_now(&mut state));
         assert!(state.prompt.is_none());
+    }
+
+    // taller than the screen, so there are bars above and below it
+    fn app() -> App {
+        return App::with_state(state(), [1280.0, 1536.0]).unwrap();
+    }
+
+    // in the bar above the screen, and on the screen
+    fn bar_and_screen(app: &App) -> ([f32; 2], [f32; 2]) {
+        let Viewport { x, y, .. } = app.viewport();
+        assert!(y > 2.0);
+        return ([x + 10.0, y / 2.0], [x + 10.0, y + 10.0]);
+    }
+
+    #[test]
+    fn a_modifier_key_counts_from_its_own_press() {
+        let mut app = app();
+        // the system hasn't said shift is held yet
+        app.key_down(Some(KeyCode::LShift), false);
+        app.text('A');
+        assert!(!app.state.caps_lock);
+        app.key_up(Some(KeyCode::LShift));
+        app.text('A');
+        assert!(app.state.caps_lock);
+    }
+
+    #[test]
+    fn caps_lock_flips_on_its_press_but_not_its_repeats() {
+        let mut app = app();
+        app.key_down(Some(KeyCode::Capital), false);
+        assert!(app.state.caps_lock);
+        app.key_down(Some(KeyCode::Capital), true);
+        assert!(app.state.caps_lock);
+        app.key_up(Some(KeyCode::Capital));
+        app.key_down(Some(KeyCode::Capital), false);
+        assert!(!app.state.caps_lock);
+    }
+
+    #[test]
+    fn an_early_repeat_types_nothing() {
+        let mut app = app();
+        app.key_down(Some(KeyCode::A), false);
+        app.text('a');
+        app.key_down(Some(KeyCode::A), true);
+        app.text('A');
+        assert!(!app.state.caps_lock);
+    }
+
+    #[test]
+    fn a_key_that_answers_a_prompt_isnt_typed() {
+        let mut app = app();
+        app.state.open_prompt(Prompt::yes_no("Sure?", |_| {}));
+        app.key_down(Some(KeyCode::Y), false);
+        assert!(app.state.prompt.is_none());
+        app.text('Y');
+        assert!(!app.state.caps_lock);
+        app.key_up(Some(KeyCode::Y));
+        app.key_down(Some(KeyCode::B), false);
+        app.text('B');
+        assert!(app.state.caps_lock);
+    }
+
+    #[test]
+    fn a_chord_ends_when_its_last_key_is_let_go() {
+        let mut app = app();
+        for key in [KeyCode::Q, KeyCode::W, KeyCode::LShift] {
+            app.key_down(Some(key), false);
+        }
+        app.state.held_chord = Some(HeldChord {
+            first_track: 0,
+            line: 0,
+            tracks: Vec::new(),
+            entered: false,
+        });
+        app.key_up(Some(KeyCode::Q));
+        assert!(app.state.held_chord.is_some());
+        // shift's still held, but it's not part of the chord
+        app.key_up(Some(KeyCode::W));
+        assert!(app.state.held_chord.is_none());
+    }
+
+    #[test]
+    fn right_alt_is_the_amiga_key() {
+        let mut app = app();
+        let (_, on_screen) = bar_and_screen(&app);
+        app.key_down(Some(KeyCode::RAlt), false);
+        app.modifiers_changed(KeyMods::ALT);
+        app.mouse_moved(on_screen[0], on_screen[1]);
+        assert_eq!(app.state.mouse_mods, AMIGA);
+        app.key_down(Some(KeyCode::LAlt), false);
+        app.mouse_moved(on_screen[0], on_screen[1]);
+        assert_eq!(app.state.mouse_mods, AMIGA | KeyMods::ALT);
+        app.key_up(Some(KeyCode::RAlt));
+        // letting go of either Alt drops ALT until the system says the other's still held
+        app.modifiers_changed(KeyMods::ALT);
+        app.mouse_moved(on_screen[0], on_screen[1]);
+        assert_eq!(app.state.mouse_mods, KeyMods::ALT);
+    }
+
+    #[test]
+    fn presses_in_the_bars_are_ignored_but_not_releases() {
+        let mut app = app();
+        let (in_bar, on_screen) = bar_and_screen(&app);
+        let right = event::MouseButton::Right;
+        app.mouse_button(right, true, in_bar[0], in_bar[1]);
+        assert!(!app.state.right_button_held);
+        app.mouse_button(right, true, on_screen[0], on_screen[1]);
+        assert!(app.state.right_button_held);
+        app.mouse_button(right, false, in_bar[0], in_bar[1]);
+        assert!(!app.state.right_button_held);
+    }
+
+    #[test]
+    fn the_wheel_turns_where_the_pointer_was_last() {
+        let mut app = app();
+        let (in_bar, on_screen) = bar_and_screen(&app);
+        app.mouse_moved(on_screen[0], on_screen[1]);
+        app.modifiers_changed(KeyMods::SHIFT);
+        app.wheel([0.0, 1.0]);
+        assert_eq!(app.state.mouse_mods, KeyMods::SHIFT);
+        app.mouse_moved(in_bar[0], in_bar[1]);
+        app.modifiers_changed(KeyMods::CTRL);
+        app.wheel([0.0, 1.0]);
+        assert_eq!(app.state.mouse_mods, KeyMods::SHIFT);
+    }
+
+    #[test]
+    fn losing_focus_lets_go_of_everything() {
+        let mut app = app();
+        let (_, on_screen) = bar_and_screen(&app);
+        app.key_down(Some(KeyCode::RAlt), false);
+        app.key_down(Some(KeyCode::Q), false);
+        app.mouse_button(event::MouseButton::Right, true, on_screen[0], on_screen[1]);
+        assert!(app.state.right_button_held);
+        app.focus_lost();
+        assert!(app.held_keys.is_empty());
+        assert_eq!(app.alts_held, [false; 2]);
+        assert_eq!(app.mods, KeyMods::NONE);
+        assert!(!app.state.right_button_held);
+        assert!(*app.presses.pressed_on(event::MouseButton::Right) == PressedOn::Other);
+    }
+
+    #[test]
+    fn closing_the_app_with_unsaved_changes_asks_first() {
+        let mut app = app();
+        app.state.set_song_name("changed");
+        assert!(!app.close_requested());
+        assert!(app.state.prompt.is_some());
+    }
+
+    #[test]
+    fn the_frame_is_the_screen_with_the_pointer() {
+        let mut app = app();
+        let (_, on_screen) = bar_and_screen(&app);
+        let before = app.paint_frame();
+        assert_eq!([before.width(), before.height()], [640, 256]);
+        app.mouse_moved(on_screen[0], on_screen[1] + 100.0);
+        assert!(app.paint_frame() != before);
     }
 }

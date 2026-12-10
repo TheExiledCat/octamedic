@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use ggez::input::keyboard::KeyCode;
+use super::keys::KeyCode;
 
 /// Holds back the system's key repeats until a key's been held for the machine's repeat delay.
 /// After that they come at the system's rate.
