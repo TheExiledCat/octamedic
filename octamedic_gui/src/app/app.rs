@@ -357,6 +357,23 @@ impl App {
         self.dispatch(event);
     }
 
+    /// The window lost focus, so no key or button it was holding will be let go of here.
+    pub fn focus_lost(&mut self) {
+        self.held_keys.clear();
+        self.alts_held = [false; 2];
+        self.key_repeat = KeyRepeat::default();
+        self.repeat_held_back = false;
+        self.mods = KeyMods::NONE;
+        self.state.end_chord();
+        self.state.right_button_held = false;
+        for button in [event::MouseButton::Left, event::MouseButton::Right] {
+            if *self.presses.pressed_on(button) != PressedOn::Other {
+                let pos = self.pointer;
+                self.dispatch(Event::MouseUp { pos, button });
+            }
+        }
+    }
+
     pub fn key_up(&mut self, key: Option<KeyCode>) {
         let Some(key) = key else {
             return;
@@ -872,6 +889,22 @@ mod tests {
         app.modifiers_changed(KeyMods::CTRL);
         app.wheel([0.0, 1.0]);
         assert_eq!(app.state.mouse_mods, KeyMods::SHIFT);
+    }
+
+    #[test]
+    fn losing_focus_lets_go_of_everything() {
+        let mut app = app();
+        let (_, on_screen) = bar_and_screen(&app);
+        app.key_down(Some(KeyCode::RAlt), false);
+        app.key_down(Some(KeyCode::Q), false);
+        app.mouse_button(event::MouseButton::Right, true, on_screen[0], on_screen[1]);
+        assert!(app.state.right_button_held);
+        app.focus_lost();
+        assert!(app.held_keys.is_empty());
+        assert_eq!(app.alts_held, [false; 2]);
+        assert_eq!(app.mods, KeyMods::NONE);
+        assert!(!app.state.right_button_held);
+        assert!(*app.presses.pressed_on(event::MouseButton::Right) == PressedOn::Other);
     }
 
     #[test]

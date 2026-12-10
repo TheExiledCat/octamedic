@@ -159,7 +159,8 @@ impl MidiConfig {
 }
 
 /// What wgpu draws with. Auto tries Vulkan, Metal and DX12, then GL. wgpu 0.16's DX11 backend is
-/// unfinished (its render pipelines are `todo!()`), so it isn't offered.
+/// unfinished (its render pipelines are `todo!()`), so it isn't offered. Software skips the GPU
+/// and draws on the CPU.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum GraphicsBackend {
@@ -169,10 +170,18 @@ pub enum GraphicsBackend {
     Metal,
     Dx12,
     Gl,
+    Software,
 }
 
 impl GraphicsBackend {
-    const ALL: [Self; 5] = [Self::Auto, Self::Vulkan, Self::Metal, Self::Dx12, Self::Gl];
+    const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::Vulkan,
+        Self::Metal,
+        Self::Dx12,
+        Self::Gl,
+        Self::Software,
+    ];
 
     pub fn name(self) -> &'static str {
         return match self {
@@ -181,6 +190,7 @@ impl GraphicsBackend {
             Self::Metal => "metal",
             Self::Dx12 => "dx12",
             Self::Gl => "gl",
+            Self::Software => "software",
         };
     }
 }
@@ -195,7 +205,7 @@ impl FromStr for GraphicsBackend {
             .find(|backend| backend.name() == name)
             .ok_or_else(|| {
                 format!(
-                    "unknown graphics backend \"{name}\", expected auto, vulkan, metal, dx12 or gl"
+                    "unknown graphics backend \"{name}\", expected auto, vulkan, metal, dx12, gl or software"
                 )
             });
     }

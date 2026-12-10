@@ -29,6 +29,7 @@ mod framework;
 mod ggez_runner;
 #[cfg(target_os = "macos")]
 mod macos;
+mod software;
 #[cfg(windows)]
 mod system_keys;
 
@@ -44,7 +45,7 @@ fn load_project() -> Result<OctamedicProject, String> {
 }
 
 // window points per screen pixel across; screen pixels are twice as tall
-const WINDOW_SCALE: f32 = 2.0;
+pub const WINDOW_SCALE: f32 = 2.0;
 // how much of the monitor the window can start out on, leaving room for the menu bar, taskbar or
 // dock, which winit doesn't tell us about
 const MONITOR_SHARE: f32 = 0.9;
@@ -99,7 +100,8 @@ fn graphics_backend(config: &Config, errors: &mut Vec<String>) -> GraphicsBacken
 
 fn ggez_backend(graphics: GraphicsBackend) -> Backend {
     return match graphics {
-        GraphicsBackend::Auto => Backend::All,
+        // never asked of ggez, run goes to the software runner first
+        GraphicsBackend::Auto | GraphicsBackend::Software => Backend::All,
         GraphicsBackend::Vulkan => Backend::Vulkan,
         GraphicsBackend::Metal => Backend::Metal,
         GraphicsBackend::Dx12 => Backend::Dx12,
@@ -114,6 +116,9 @@ fn run(
     config_path: Option<PathBuf>,
     errors: &[String],
 ) -> GameResult<Infallible> {
+    if graphics == GraphicsBackend::Software {
+        return software::run(project, config, config_path, errors);
+    }
     let [width, height] = screen(config.video).window_size(WINDOW_SCALE);
     let mode = WindowMode {
         maximized: false,
@@ -150,10 +155,15 @@ fn run(
     event::run(ctx, event_loop, runner);
 }
 
+/// Where a new window goes and how big it is, both in physical pixels.
+pub struct Placement {
+    pub size: [f32; 2],
+    pub position: Option<PhysicalPosition<i32>>,
+}
+
 // sizes are in physical pixels, so a 2x display (Retina) needs twice as many for the same size
-fn open_window(ctx: &mut Context, mode: WindowMode, video: VideoStandard) -> GameResult {
+pub fn start_placement(window: &Window, video: VideoStandard) -> Placement {
     let screen = screen(video);
-    let window = ctx.gfx.window();
     let most = WINDOW_SCALE * window.scale_factor() as f32;
     let [frame_width, frame_height] = frame_size(window);
     let monitor = window
@@ -166,10 +176,21 @@ fn open_window(ctx: &mut Context, mode: WindowMode, video: VideoStandard) -> Gam
             size.height as f32 * MONITOR_SHARE - frame_height,
         ]
     });
-    let [width, height] = screen.window_size(start_scale(screen, most, space));
-    if let Some(monitor) = monitor {
-        let outer = [width + frame_width, height + frame_height];
-        ctx.gfx.set_window_position(centered(&monitor, outer))?;
+    let size = screen.window_size(start_scale(screen, most, space));
+    let position = monitor.map(|monitor| {
+        let outer = [size[0] + frame_width, size[1] + frame_height];
+        centered(&monitor, outer)
+    });
+    return Placement { size, position };
+}
+
+fn open_window(ctx: &mut Context, mode: WindowMode, video: VideoStandard) -> GameResult {
+    let Placement {
+        size: [width, height],
+        position,
+    } = start_placement(ctx.gfx.window(), video);
+    if let Some(position) = position {
+        ctx.gfx.set_window_position(position)?;
     }
     return ctx.gfx.set_mode(WindowMode {
         width,
