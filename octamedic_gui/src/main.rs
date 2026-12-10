@@ -4,7 +4,7 @@
 use std::{convert::Infallible, path::PathBuf};
 
 use ggez::{
-    Context, ContextBuilder, GameResult,
+    Context, ContextBuilder, GameError, GameResult,
     conf::{Backend, WindowMode, WindowSetup},
     event,
     winit::{dpi::PhysicalPosition, monitor::MonitorHandle, window::Window},
@@ -12,17 +12,21 @@ use ggez::{
 use octamedic_core::{amiga::clock::VideoStandard, data::project::OctamedicProject};
 use rustuition::screen::Screen;
 
-use crate::app::{
-    app::App,
-    config::{Config, GraphicsBackend, LoadedConfig},
-    files::{self, shortcuts::ShortcutsConfig},
-    icon, screen,
+use crate::{
+    app::{
+        app::App,
+        config::{Config, GraphicsBackend, LoadedConfig},
+        files::{self, shortcuts::ShortcutsConfig},
+        icon, screen,
+    },
+    ggez_runner::GgezRunner,
 };
 
 mod alert;
 mod app;
 mod crash_log;
 mod framework;
+mod ggez_runner;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -135,12 +139,15 @@ fn run(
     open_window(&mut ctx, mode, config.video)?;
     #[cfg(windows)]
     system_keys::keep_menu_closed(ctx.gfx.window());
-    let app = App::new(&mut ctx, project, config, config_path, errors.to_vec())?;
+    let drawable_size = ggez_runner::drawable_size(&ctx);
+    let app = App::new(drawable_size, project, config, config_path, errors.to_vec())
+        .map_err(|error| GameError::ResourceLoadError(error.to_string()))?;
+    let runner = GgezRunner::new(&mut ctx, app)?;
     icon::set_window_icons(ctx.gfx.window())?;
     if let Err(error) = framework::system_clipboard::install() {
         crash_log::note(error);
     }
-    event::run(ctx, event_loop, app);
+    event::run(ctx, event_loop, runner);
 }
 
 // sizes are in physical pixels, so a 2x display (Retina) needs twice as many for the same size
