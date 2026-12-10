@@ -62,14 +62,37 @@ have the graphics support it needs.
 
 #### Older graphics cards
 
-Older graphics often have a Vulkan driver that's no longer updated, and OctaMEDIC picks Vulkan
-when it's there, so `dx12` is the one to try first. If the card has no DirectX 12 either, try
-`gl`, with the newest driver its maker still offers for it.
+If OctaMEDIC won't open, or closes straight away, on older Intel graphics, an old ThinkPad or a
+Mac from before 2012, switch to the software renderer. It draws the screen without using the
+graphics card, so it works on machines the normal way can't.
 
-The oldest cards, with neither Vulkan nor DirectX 12 and an OpenGL older than 4.3, may not run it
-at all: OctaMEDIC's graphics library needs features they don't have. Please still report it.
+Add this line to `config.toml` ([CONFIG.md](CONFIG.md#graphics) says where it is):
 
-Please add your `crash.log`, graphics card and which backend worked to
+```toml
+graphics = "software"
+```
+
+Or try it once without editing anything. On Windows, from a Command Prompt in the folder you
+unzipped:
+
+```bat
+set OCTAMEDIC_GRAPHICS=software
+octamedic_gui.exe
+```
+
+On macOS or Linux, from a terminal:
+
+```sh
+OCTAMEDIC_GRAPHICS=software ./octamedic_gui
+```
+
+You can tell it's on because the window title says "software". It's slower than the normal way,
+and the screen filters are worked out by the processor, so on an old machine they can make it
+choppy. Turn them off if it does.
+
+<!-- the configurer can be mentioned here once it exists -->
+
+Please add your `crash.log` and graphics card to
 [issue #53](https://github.com/TheExiledCat/octamedic/issues/53), so it can be fixed for everyone.
 
 ### It closes with no message and no crash log

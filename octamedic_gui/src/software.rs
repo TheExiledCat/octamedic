@@ -312,10 +312,33 @@ impl FpsCounter {
     }
 }
 
+// how long drawing takes on average, over the last 50 frames or so (about a second)
+#[derive(Default)]
+struct FrameTimes {
+    total: Duration,
+    frames: u32,
+    average: Duration,
+}
+
+impl FrameTimes {
+    const WINDOW: u32 = 50;
+
+    fn record(&mut self, time: Duration) {
+        self.total += time;
+        self.frames += 1;
+        if self.frames == Self::WINDOW {
+            self.average = self.total / self.frames;
+            self.total = Duration::ZERO;
+            self.frames = 0;
+        }
+    }
+}
+
 // what the app gets to know the window by
 struct Shell {
     window: Window,
     fps: FpsCounter,
+    draw_times: FrameTimes,
     quit_requested: bool,
 }
 
@@ -329,7 +352,10 @@ impl Host for Shell {
     }
 
     fn set_title(&mut self, title: &str) {
-        self.window.set_title(&format!("{title}software"));
+        self.window.set_title(&format!(
+            "{title}software, draw {:.1} ms",
+            self.draw_times.average.as_secs_f64() * 1000.0
+        ));
     }
 
     fn request_quit(&mut self) {
@@ -383,6 +409,7 @@ impl SoftwareRunner {
         if width == 0 || height == 0 {
             return;
         }
+        let started = Instant::now();
         let frame = self.app.paint_frame();
         let window = [width as usize, height as usize];
         let source = [frame.width() as usize, frame.height() as usize];
@@ -401,6 +428,7 @@ impl SoftwareRunner {
             Err(error) => crash_log::note(format!("Couldn't get the software buffer: {error}")),
         }
         self.scaler = Some(scaler);
+        self.shell.draw_times.record(started.elapsed());
     }
 
     fn event(&mut self, event: Event<()>, control_flow: &mut ControlFlow) {
@@ -494,6 +522,7 @@ pub fn run(
                 frames: 0,
                 fps: 0.0,
             },
+            draw_times: FrameTimes::default(),
             quit_requested: false,
         },
         app,
@@ -635,6 +664,19 @@ mod tests {
         );
         let late = start + Duration::from_secs(1);
         assert_eq!(pacer.after_frame(late, period), late);
+    }
+
+    #[test]
+    fn frame_times_average_over_a_window() {
+        let mut times = FrameTimes::default();
+        for _ in 0..FrameTimes::WINDOW - 1 {
+            times.record(Duration::from_millis(4));
+        }
+        assert_eq!(times.average, Duration::ZERO);
+        times.record(Duration::from_millis(54));
+        assert_eq!(times.average, Duration::from_millis(5));
+        times.record(Duration::from_millis(100));
+        assert_eq!(times.average, Duration::from_millis(5));
     }
 
     #[derive(Default)]

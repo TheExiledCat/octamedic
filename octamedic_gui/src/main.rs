@@ -84,7 +84,13 @@ fn main() {
     }
     // only comes back if the window couldn't open
     let Err(error) = run(project, config, graphics, config_path, &errors);
-    crash_log::log_error(&error.to_string());
+    let mut message = error.to_string();
+    if graphics != GraphicsBackend::Software {
+        message.push_str(
+            "\nIf this keeps happening, try the software renderer: set graphics = \"software\" in config.toml (see docs/SUPPORT.md).",
+        );
+    }
+    crash_log::log_error(&message);
     std::process::exit(1);
 }
 

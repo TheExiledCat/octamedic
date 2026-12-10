@@ -117,6 +117,7 @@ then OpenGL. If the window stays white or closes as soon as it opens, try anothe
 | `"vulkan"` | Windows and Linux, with a Vulkan driver |
 | `"gl"` | Windows and Linux |
 | `"metal"` | macOS |
+| `"software"` | Anything. Draws without the graphics card, so it's slower, and screen filters run on the processor |
 
 The `OCTAMEDIC_GRAPHICS` environment variable takes the same values and wins over the file, to try
 one without editing it. On Windows, from a Command Prompt in the folder you unzipped:

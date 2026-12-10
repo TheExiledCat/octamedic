@@ -63,7 +63,6 @@ octamedic_gui.exe
 If `dx12` doesn't help, try `vulkan` or `gl`. The one that works can go in `config.toml`
 as `graphics = "dx12"` ([docs/CONFIG.md](docs/CONFIG.md)). Either way, please add your
 `crash.log` and graphics card to [issue #53](https://github.com/TheExiledCat/octamedic/issues/53).
-graphics card.
 
 ### macOS
 
