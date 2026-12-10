@@ -25,7 +25,6 @@ fn grey() -> Style {
     return Style::new().fg(Color::DarkGray);
 }
 
-/// Draws everything and says what each clickable place is.
 pub fn draw(frame: &mut Frame, app: &mut App) -> Hits {
     let mut hits = Hits::new();
     let area = frame.area();
@@ -172,7 +171,6 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut Hits) {
                     Style::new()
                 };
                 let text = Text::from(vec![Span::raw(label), Span::raw(value)]);
-                // the highlight covers the whole row
                 frame.render_widget(Paragraph::new(text).style(style), rect);
                 hits.push((rect, Target::Item(index)));
             }

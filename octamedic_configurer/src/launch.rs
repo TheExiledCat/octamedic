@@ -12,7 +12,7 @@ pub enum AppLocation {
     Bundle(PathBuf),
 }
 
-/// Looks for OctaMEDIC in `folder`. `os` is a value of `std::env::consts::OS`.
+/// Looks in `folder`; `os` is a value of `std::env::consts::OS`.
 pub fn find_app_in(folder: &Path, os: &str) -> Option<AppLocation> {
     if os == "macos" {
         let bundle = folder.join("OctaMEDIC.app");
@@ -32,7 +32,7 @@ pub fn find_app_in(folder: &Path, os: &str) -> Option<AppLocation> {
     return None;
 }
 
-/// Looks next to this program, where the release archives put OctaMEDIC.
+/// Looks next to this program, like the release archives lay it out.
 pub fn find_app() -> Option<AppLocation> {
     let exe = std::env::current_exe().ok()?;
     return find_app_in(exe.parent()?, std::env::consts::OS);

@@ -23,7 +23,7 @@ use crate::{environment::Environment, launch::AppLocation, store};
 pub const DEFAULT_DEVICE_LABEL: &str = "System default";
 pub const NO_PORT_LABEL: &str = "None";
 
-/// What the program does outside itself, so the logic here can be tested without doing it.
+/// Things done outside the program, so tests can fake them.
 pub trait Launcher {
     fn start(&mut self, app: &AppLocation) -> io::Result<()>;
     fn open_folder(&mut self, folder: &Path) -> io::Result<()>;
@@ -53,8 +53,6 @@ pub enum Item {
     Setting(Setting),
 }
 
-// Keyboard shortcuts are meant to be edited from here later: add a Setting-like section to
-// Item and to `items`, next to the settings, and write them with the shortcuts file's own code.
 const SETTINGS: [Setting; 12] = [
     Setting::Graphics,
     Setting::Video,
@@ -125,21 +123,16 @@ impl Setting {
     }
 
     pub fn number_range(self) -> Option<(f32, f32)> {
-        return self.number_limits().map(|(low, high, _)| (low, high));
-    }
-
-    fn number_limits(self) -> Option<(f32, f32, f32)> {
         let [low, high] = match self {
             Self::PreviewGain => PREVIEW_GAIN_RANGE,
             Self::InputGain => INPUT_GAIN_RANGE,
             Self::MidiOffset => [-(MAX_OFFSET_MS as f32), MAX_OFFSET_MS as f32],
             _ => return None,
         };
-        return Some((low, high, 1.0));
+        return Some((low, high));
     }
 }
 
-/// What a choice sets, so the list can be built without knowing which setting it's for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Backend(GraphicsBackend),
@@ -218,7 +211,6 @@ pub struct Status {
     pub tone: Tone,
 }
 
-/// What a place on the screen does when it's clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Item(usize),
@@ -228,7 +220,6 @@ pub enum Target {
 
 pub type Hits = Vec<(Rect, Target)>;
 
-/// One row of the scrolling list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line {
     Heading(&'static str),
@@ -323,7 +314,6 @@ impl App {
         return items[self.selected.min(items.len() - 1)];
     }
 
-    /// The scrolling list: the settings under their headings.
     pub fn lines(&self) -> Vec<Line> {
         let mut lines = Vec::new();
         let mut section = "";
@@ -363,8 +353,6 @@ impl App {
         };
     }
 
-    // ---- values ----
-
     pub fn value_text(&self, setting: Setting) -> String {
         return match setting {
             Setting::Graphics => backend_label(self.config.graphics).to_owned(),
@@ -383,8 +371,8 @@ impl App {
             Setting::Mono => on_off(self.config.output.mono),
             Setting::Hear => on_off(self.config.input.hear),
             Setting::InputChannel => channel_label(self.config.input.channel).to_owned(),
-            Setting::PreviewGain => number_text(self.config.output.preview_gain),
-            Setting::InputGain => number_text(self.config.input.gain),
+            Setting::PreviewGain => self.config.output.preview_gain.to_string(),
+            Setting::InputGain => self.config.input.gain.to_string(),
             Setting::MidiOffset => self.config.midi.offset_ms.to_string(),
             Setting::MidiInput => port_label(
                 &self.environment.midi_inputs,
@@ -401,7 +389,6 @@ impl App {
         };
     }
 
-    /// What a row is called: the settings' names, or a filter's own.
     pub fn label_text(&self, setting: Setting) -> String {
         return match setting {
             Setting::Filter(i) => self
@@ -413,7 +400,6 @@ impl App {
         };
     }
 
-    /// Why the settings file wasn't used, while that's still being asked about.
     pub fn load_error_text(&self) -> Option<String> {
         let error = self.load_error.as_ref()?;
         let kept = self
@@ -481,7 +467,6 @@ impl App {
             }
             _ => Vec::new(),
         };
-        // a value that's already set but isn't listed is kept as it is
         if let Some(current) = self.current(setting) {
             if !choices.iter().any(|c| c.value == current) {
                 choices.push(choice("(current setting)", current));
@@ -512,9 +497,8 @@ impl App {
         };
     }
 
-    /// Sets a number, kept within what the app allows.
     pub fn set_number(&mut self, setting: Setting, value: f32) {
-        let Some((low, high, _)) = setting.number_limits() else {
+        let Some((low, high)) = setting.number_range() else {
             return;
         };
         let value = if value.is_nan() {
@@ -546,8 +530,6 @@ impl App {
     fn is_toggle(setting: Setting) -> bool {
         return matches!(setting, Setting::Mono | Setting::Hear | Setting::Filter(_));
     }
-
-    // ---- actions ----
 
     pub fn save(&mut self) -> bool {
         let Some(path) = self.path.clone() else {
@@ -634,8 +616,6 @@ impl App {
         }
     }
 
-    // ---- keys ----
-
     pub fn handle_key(&mut self, key: KeyEvent) {
         self.status = None;
         match self.mode.clone() {
@@ -676,13 +656,12 @@ impl App {
         }
     }
 
-    /// Enter on the selected item.
     pub fn activate(&mut self) {
         match self.selected_item() {
             Item::Start => self.request_start(),
             Item::OpenFolder => self.open_folder(),
             Item::Setting(setting) if Self::is_toggle(setting) => self.toggle(setting),
-            Item::Setting(setting) if setting.number_limits().is_some() => {
+            Item::Setting(setting) if setting.number_range().is_some() => {
                 self.mode = Mode::Number(NumberEdit {
                     setting,
                     text: self.value_text(setting),
@@ -704,15 +683,14 @@ impl App {
         }
     }
 
-    // Left and Right change a setting without opening its list
     fn step(&mut self, direction: i32) {
         let Item::Setting(setting) = self.selected_item() else {
             return;
         };
         if Self::is_toggle(setting) {
             self.toggle(setting);
-        } else if let Some((_, _, step)) = setting.number_limits() {
-            self.set_number(setting, self.number(setting) + step * direction as f32);
+        } else if setting.number_range().is_some() {
+            self.set_number(setting, self.number(setting) + direction as f32);
         } else {
             let choices = self.choices(setting);
             let current = self.current(setting);
@@ -752,14 +730,13 @@ impl App {
     }
 
     fn number_key(&mut self, key: KeyEvent, mut edit: NumberEdit) {
-        let step = edit.setting.number_limits().map_or(1.0, |limits| limits.2);
         match key.code {
             KeyCode::Char(c) if c.is_ascii_digit() || c == '-' || c == '.' => edit.text.push(c),
             KeyCode::Backspace => {
                 edit.text.pop();
             }
             KeyCode::Up | KeyCode::Down => {
-                let direction = if key.code == KeyCode::Up { step } else { -step };
+                let direction = if key.code == KeyCode::Up { 1.0 } else { -1.0 };
                 let now = edit
                     .text
                     .parse::<f32>()
@@ -802,7 +779,6 @@ impl App {
                 return;
             }
             KeyCode::Esc => {
-                // the way out of each question
                 self.answer(confirm.ask, count - 1);
                 return;
             }
@@ -849,8 +825,6 @@ impl App {
         }
     }
 
-    // ---- mouse ----
-
     pub fn handle_mouse(&mut self, mouse: MouseEvent, hits: &[(Rect, Target)]) {
         let up = mouse.kind == MouseEventKind::ScrollUp;
         if up || mouse.kind == MouseEventKind::ScrollDown {
@@ -893,10 +867,6 @@ fn choice(label: &str, value: Value) -> Choice {
 
 fn on_off(on: bool) -> String {
     return if on { "[x] on" } else { "[ ] off" }.to_owned();
-}
-
-fn number_text(value: f32) -> String {
-    return format!("{value}");
 }
 
 fn backend_label(backend: GraphicsBackend) -> &'static str {
@@ -1382,7 +1352,6 @@ pub(crate) mod tests {
             panic!("no question")
         };
         assert_eq!(confirm.ask.message(), "Save before starting?");
-        // cancel
         press(&mut app, KeyCode::Esc);
         assert!(calls.borrow().started.is_empty() && !app.should_quit());
         type_char(&mut app, 'r');
@@ -1456,7 +1425,6 @@ pub(crate) mod tests {
         assert_eq!(confirm.ask, Ask::UseDefaults);
         let text = app.load_error_text().unwrap();
         assert!(text.contains("Couldn't parse") && text.contains("config.toml.bak"));
-        // nothing is written until the user saves
         assert!(!path.exists());
         type_char(&mut app, 'u');
         assert!(matches!(app.mode, Mode::Browse));
