@@ -1,4 +1,3 @@
-use ggez::input::keyboard::{KeyCode, KeyMods};
 use rustuition::{
     gadget::Gadget,
     painter::{Align, CHAR_HEIGHT, Painter, Pen},
@@ -21,6 +20,7 @@ use crate::{
     framework::{
         event::{Event, MouseButton},
         keymap::{Action, Key, KeyActions, Keymap},
+        keys::{KeyCode, KeyMods},
     },
 };
 

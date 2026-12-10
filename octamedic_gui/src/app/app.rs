@@ -7,10 +7,7 @@ use ggez::{
     Context, GameError, GameResult,
     event::{EventHandler, MouseButton},
     graphics::{Canvas, Color, DrawParam, Image, ImageFormat, Sampler},
-    input::{
-        keyboard::{KeyCode, KeyInput, KeyMods},
-        mouse,
-    },
+    input::{keyboard::KeyInput, mouse},
     winit::dpi::PhysicalSize,
 };
 use octamedic_core::{
@@ -37,6 +34,7 @@ use crate::{
         event::{self, Event, Wheel},
         key_repeat::KeyRepeat,
         keymap::amiga_mods,
+        keys::{self, KeyCode, KeyMods},
     },
 };
 
@@ -204,7 +202,7 @@ impl App {
     }
 
     fn mouse_event(&mut self, ctx: &Context, x: f32, y: f32, event: impl FnOnce(Point) -> Event) {
-        self.state.mouse_mods = self.with_amiga(ctx.keyboard.active_mods());
+        self.state.mouse_mods = self.with_amiga(own_mods(ctx.keyboard.active_mods()));
         self.pointer = screen(self.video).to_screen(self.viewport, [x, y]);
         self.dispatch(event(self.pointer));
     }
@@ -377,7 +375,7 @@ impl EventHandler for App {
         repeated: bool,
     ) -> GameResult {
         self.key_repeated = repeated;
-        let Some(key) = input.keycode else {
+        let Some(key) = input.keycode.and_then(keys::from_winit) else {
             return Ok(());
         };
         self.track_alt(key, true);
@@ -395,7 +393,7 @@ impl EventHandler for App {
         }
         let event = Event::Key {
             key,
-            mods: self.with_amiga(input.mods),
+            mods: self.with_amiga(own_mods(input.mods)),
             repeat: repeated,
         };
         self.prompt_took_key = self.state.prompt.is_some();
@@ -405,7 +403,7 @@ impl EventHandler for App {
     }
 
     fn key_up_event(&mut self, ctx: &mut Context, input: KeyInput) -> GameResult {
-        if let Some(key) = input.keycode {
+        if let Some(key) = input.keycode.and_then(keys::from_winit) {
             self.key_repeat.released(key);
             self.track_alt(key, false);
             if !holding_other_keys(ctx, key) {
@@ -420,13 +418,13 @@ impl EventHandler for App {
         if self.repeat_held_back || self.prompt_took_key || self.drop_keypad_char {
             return Ok(());
         }
-        let shift = ctx.keyboard.active_mods().contains(KeyMods::SHIFT);
+        let shift = own_mods(ctx.keyboard.active_mods()).contains(KeyMods::SHIFT);
         if let Some(caps_lock) = caps_lock_from_letter(character, shift) {
             self.state.caps_lock = caps_lock;
         }
         self.dispatch(Event::Text {
             character,
-            mods: self.with_amiga(ctx.keyboard.active_mods()),
+            mods: self.with_amiga(own_mods(ctx.keyboard.active_mods())),
             repeat: self.key_repeated,
         });
         return Ok(());
@@ -438,7 +436,24 @@ fn holding_other_keys(ctx: &Context, released: KeyCode) -> bool {
         .keyboard
         .pressed_keys()
         .iter()
-        .any(|&key| key != released && !is_modifier(key));
+        .filter_map(|&key| keys::from_winit(key))
+        .any(|key| key != released && !is_modifier(key));
+}
+
+fn own_mods(mods: ggez::input::keyboard::KeyMods) -> KeyMods {
+    use ggez::input::keyboard::KeyMods as Ggez;
+    let mut own = KeyMods::NONE;
+    for (from, to) in [
+        (Ggez::SHIFT, KeyMods::SHIFT),
+        (Ggez::CTRL, KeyMods::CTRL),
+        (Ggez::ALT, KeyMods::ALT),
+        (Ggez::LOGO, KeyMods::LOGO),
+    ] {
+        if mods.contains(from) {
+            own = own | to;
+        }
+    }
+    return own;
 }
 
 fn is_modifier(key: KeyCode) -> bool {

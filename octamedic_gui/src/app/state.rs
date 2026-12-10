@@ -5,7 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ggez::input::keyboard::KeyMods;
 use mmd::{mmd::module::SONG_TRACKS, utility::note::SEMITONES_PER_OCTAVE};
 use octamedic_core::{
     amiga::{clock::VideoStandard, paula::PlayerMode},
@@ -47,7 +46,7 @@ use crate::{
         prompt::Prompt,
         screen_filters::ScreenFilters,
     },
-    framework::{event::MouseButton, widgets::Dialog},
+    framework::{event::MouseButton, keys::KeyMods, widgets::Dialog},
 };
 
 const NOTIFICATION_DURATION: Duration = Duration::from_secs(2);
@@ -2160,13 +2159,12 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::KeyCode;
     use octamedic_core::data::pattern::{DEFAULT_LINES, MAX_LINES};
 
     use super::*;
     use crate::{
         app::{prompt, screen_filters::FilterKind},
-        framework::event::Event,
+        framework::{event::Event, keys::KeyCode},
     };
 
     fn state() -> AppState {

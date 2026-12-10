@@ -710,8 +710,8 @@ mod tests {
         assert_eq!(dialogs.len(), 1);
         let mut dialog = dialogs.remove(0);
         let enter = Event::Key {
-            key: ggez::input::keyboard::KeyCode::Return,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            key: crate::framework::keys::KeyCode::Return,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
         dialog.handle_event(&mut state, &enter);
@@ -720,7 +720,7 @@ mod tests {
         for character in "Drums".chars() {
             let text = Event::Text {
                 character,
-                mods: ggez::input::keyboard::KeyMods::NONE,
+                mods: crate::framework::keys::KeyMods::NONE,
                 repeat: false,
             };
             dialog.handle_event(&mut state, &text);
@@ -734,10 +734,10 @@ mod tests {
         assert_eq!(shown, ["Drums"]);
     }
 
-    fn press(dialog: &mut Dialog, state: &mut AppState, key: ggez::input::keyboard::KeyCode) {
+    fn press(dialog: &mut Dialog, state: &mut AppState, key: crate::framework::keys::KeyCode) {
         let key = Event::Key {
             key,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
         dialog.handle_event(state, &key);
@@ -861,7 +861,7 @@ mod tests {
 
     #[test]
     fn the_delete_file_button_asks_first_and_deletes_the_selected_file() {
-        use ggez::input::keyboard::KeyCode;
+        use crate::framework::keys::KeyCode;
         let mut state = state();
         let temp = temp_folder_with("delete-file-button", 0);
         fs::write(temp.join("keep"), []).unwrap();
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn the_delete_folder_button_asks_first_and_deletes_the_current_folder() {
-        use ggez::input::keyboard::KeyCode;
+        use crate::framework::keys::KeyCode;
         let mut state = state();
         let temp = temp_folder_with("delete-folder-button", 0);
         let inner = temp.join("inner");

@@ -1,6 +1,7 @@
-use ggez::input::keyboard::KeyCode;
-
-use crate::{app::state::AppState, framework::event::Event};
+use crate::{
+    app::state::AppState,
+    framework::{event::Event, keys::KeyCode},
+};
 
 // held with another key rather than pressed for themselves
 const MODIFIERS: [KeyCode; 9] = [
@@ -85,7 +86,7 @@ mod tests {
     fn key(key: KeyCode) -> Event {
         return Event::Key {
             key,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
     }

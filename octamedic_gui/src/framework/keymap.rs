@@ -7,8 +7,7 @@ use std::{
     fmt::{self, Display},
 };
 
-use ggez::input::keyboard::{KeyCode, KeyMods};
-
+use super::keys::{KeyCode, KeyMods};
 use crate::{
     app::{keybinds, state::AppState},
     framework::event::Event,
@@ -540,6 +539,17 @@ impl Action for i32 {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_key_code_keeps_its_saved_name() {
+        for &code in KeyCode::ALL {
+            let name = code_text(code);
+            match parse_code(&name) {
+                Some(parsed) => assert_eq!(parsed, code, "{name}"),
+                None => assert_eq!(name, format!("{code:?}")),
+            }
+        }
+    }
 
     fn press(key: KeyCode, mods: KeyMods) -> Event {
         return Event::Key {

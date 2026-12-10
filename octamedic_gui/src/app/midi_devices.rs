@@ -114,11 +114,11 @@ fn picked_port(devices: &[MidiDevice], picked: usize) -> Option<SavedMidiPort> {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::{KeyCode, KeyMods};
     use octamedic_core::{data::project::OctamedicProject, engine::handle::EngineHandle};
     use rustuition::gadget::Gadget;
 
     use super::*;
+    use crate::framework::keys::{KeyCode, KeyMods};
 
     fn devices() -> Vec<MidiDevice> {
         return ["Keyboard", "Synth"]

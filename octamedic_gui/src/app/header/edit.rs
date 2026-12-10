@@ -521,8 +521,8 @@ mod tests {
         let end_of_line_add = Rect::new(LINE_ADD.right() - 6, LINE_ADD.y, 4, 4);
         click(&mut panel, &mut state, end_of_line_add);
         let event = Event::Key {
-            key: ggez::input::keyboard::KeyCode::Back,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            key: crate::framework::keys::KeyCode::Back,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
         panel.handle_event(&mut state, &event);

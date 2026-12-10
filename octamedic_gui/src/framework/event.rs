@@ -1,9 +1,10 @@
-use ggez::input::keyboard::{KeyCode, KeyMods};
 pub use rustuition::event::MouseButton;
 use rustuition::{
     event::{EditKey, MouseEvent, PointerEvent, TextEvent, TextInput},
     rect::Point,
 };
+
+use super::keys::{KeyCode, KeyMods};
 
 // positions are screen pixels, not window pixels
 #[derive(Clone, Copy, Debug, PartialEq)]

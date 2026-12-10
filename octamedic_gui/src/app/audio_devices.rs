@@ -123,7 +123,6 @@ pub(crate) fn shortened(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::{KeyCode, KeyMods};
     use octamedic_core::{
         data::project::OctamedicProject, engine::handle::EngineHandle,
         import::sample::SampleChannel,
@@ -131,6 +130,7 @@ mod tests {
     use rustuition::gadget::Gadget;
 
     use super::*;
+    use crate::framework::keys::{KeyCode, KeyMods};
 
     fn devices() -> Vec<AudioDevice> {
         return ["Speakers", "Headphones"]

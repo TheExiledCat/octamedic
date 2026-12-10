@@ -626,7 +626,7 @@ mod tests {
         state.browser.open(&folder).unwrap();
         save_song_in_picked_format(&mut state, "myrender");
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(ggez::input::keyboard::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
         let saved = folder.join("myrender.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(saved);
@@ -644,7 +644,7 @@ mod tests {
         state.set_song_name("changed");
         save_song_in_picked_format(&mut state, "myrender");
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(ggez::input::keyboard::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
         let saved = folder.join("myrender.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(saved);
@@ -680,7 +680,7 @@ mod tests {
         .to_wav_bytes();
         save_song_in_picked_format(&mut state, "myrender");
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(ggez::input::keyboard::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
         let saved = std::fs::read(folder.join("myrender.wav")).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(saved, expected);
@@ -782,10 +782,10 @@ mod tests {
         return (state, folder);
     }
 
-    fn key(key: ggez::input::keyboard::KeyCode) -> Event {
+    fn key(key: crate::framework::keys::KeyCode) -> Event {
         return Event::Key {
             key,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
     }
@@ -795,7 +795,7 @@ mod tests {
         let (mut state, folder) = folder_with_file("old.wav");
         delete_selected_file(&mut state);
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(ggez::input::keyboard::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
         let gone = !folder.join("old.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(gone);
@@ -808,7 +808,7 @@ mod tests {
         let (mut state, folder) = folder_with_file("keep.wav");
         delete_selected_file(&mut state);
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(ggez::input::keyboard::KeyCode::Escape));
+        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Escape));
         let kept = folder.join("keep.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(kept);
@@ -884,7 +884,7 @@ mod tests {
         let prompt = state.prompt.as_ref().map(Prompt::text);
         assert_eq!(prompt, Some("snare exists, replace it? (Y/N)"));
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
-        crate::app::prompt::handle_event(&mut state, &key(ggez::input::keyboard::KeyCode::Y));
+        crate::app::prompt::handle_event(&mut state, &key(crate::framework::keys::KeyCode::Y));
         let replaced = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(replaced.len(), 4);

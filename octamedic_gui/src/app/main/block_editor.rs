@@ -1,6 +1,5 @@
 use std::array;
 
-use ggez::input::keyboard::{KeyCode, KeyMods};
 use mmd::utility::note::SEMITONES_PER_OCTAVE;
 use octamedic_core::{
     amiga::paula::SCOPE_CHANNELS,
@@ -31,6 +30,7 @@ use crate::{
     framework::{
         event::Event,
         keymap::{AMIGA, Action, Key, KeyActions, Keymap},
+        keys::{KeyCode, KeyMods},
         widgets::audio_view::{Oscilloscope, VuMeter},
     },
 };
@@ -1043,7 +1043,6 @@ fn track_text(cell: &OctamedicPatternTrack) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::KeyMods;
     use octamedic_core::{
         data::{
             command::{CommandId, SET_VOLUME},
@@ -1056,7 +1055,10 @@ mod tests {
     use rustuition::target::{RenderTarget, Rgba};
 
     use super::*;
-    use crate::app::{DEFAULT_VIDEO, screen, state::screen_palette};
+    use crate::{
+        app::{DEFAULT_VIDEO, screen, state::screen_palette},
+        framework::keys::KeyMods,
+    };
 
     fn state() -> AppState {
         return AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
