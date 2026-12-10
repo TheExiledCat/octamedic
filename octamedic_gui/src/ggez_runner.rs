@@ -13,13 +13,9 @@ use crate::{
         app::{App, CURSOR, CURSOR_SCALE, Host},
         screen,
     },
-    framework::{
-        event::from_winit_button,
-        keys::{self, KeyMods},
-    },
+    framework::{event::from_winit_button, keys},
 };
 
-/// Runs the app in ggez's event loop and draws it on the GPU.
 pub struct GgezRunner {
     app: App,
     // native res, scaled up into the window
@@ -44,7 +40,7 @@ impl GgezRunner {
     // ggez keeps ModifiersChanged to itself, so the app gets its keyboard state instead
     fn sync_mods(&mut self, ctx: &Context) {
         self.app
-            .modifiers_changed(own_mods(ctx.keyboard.active_mods()));
+            .modifiers_changed(keys::from_ggez_mods(ctx.keyboard.active_mods()));
     }
 
     fn mouse_button(&mut self, ctx: &Context, button: MouseButton, pressed: bool, x: f32, y: f32) {
@@ -54,7 +50,6 @@ impl GgezRunner {
         }
     }
 
-    // the picture to show: the screen, or with filters on a bigger filtered copy of it
     fn render_screen(&mut self, ctx: &mut Context) -> GameResult<Image> {
         if self.app.filters_on() {
             let frame = self.app.paint_frame();
@@ -165,13 +160,13 @@ impl EventHandler for GgezRunner {
     fn key_down_event(&mut self, ctx: &mut Context, input: KeyInput, repeated: bool) -> GameResult {
         self.sync_mods(ctx);
         self.app
-            .key_down(input.keycode.and_then(keys::from_winit), repeated);
+            .key_down(input.keycode.map(keys::from_winit), repeated);
         return Ok(());
     }
 
     fn key_up_event(&mut self, ctx: &mut Context, input: KeyInput) -> GameResult {
         self.sync_mods(ctx);
-        self.app.key_up(input.keycode.and_then(keys::from_winit));
+        self.app.key_up(input.keycode.map(keys::from_winit));
         return Ok(());
     }
 
@@ -207,22 +202,6 @@ impl Host for Context {
 pub fn drawable_size(ctx: &Context) -> [f32; 2] {
     let (width, height) = ctx.gfx.drawable_size();
     return [width, height];
-}
-
-fn own_mods(mods: ggez::input::keyboard::KeyMods) -> KeyMods {
-    use ggez::input::keyboard::KeyMods as Ggez;
-    let mut own = KeyMods::NONE;
-    for (from, to) in [
-        (Ggez::SHIFT, KeyMods::SHIFT),
-        (Ggez::CTRL, KeyMods::CTRL),
-        (Ggez::ALT, KeyMods::ALT),
-        (Ggez::LOGO, KeyMods::LOGO),
-    ] {
-        if mods.contains(from) {
-            own |= to;
-        }
-    }
-    return own;
 }
 
 fn screen_image(ctx: &Context, video: VideoStandard) -> Image {

@@ -14,14 +14,14 @@ use ggez::{
         window::{Window, WindowBuilder},
     },
 };
+use octamedic_config::Config;
 use octamedic_core::data::project::OctamedicProject;
 use rustuition::screen::Viewport;
 
 use crate::{
     WINDOW_SCALE,
     app::{
-        app::{App, Host},
-        config::Config,
+        app::{App, Host, next_frame_time},
         icon, screen,
     },
     crash_log,
@@ -30,7 +30,7 @@ use crate::{
         keys::{self, KeyCode, KeyMods},
         system_clipboard,
     },
-    start_placement,
+    place_window,
 };
 
 /// What the window's events turn into, which is `App`'s methods.
@@ -116,10 +116,10 @@ impl Translator {
         scale_factor: f64,
     ) -> Flow {
         match *event {
-            WindowEvent::Resized(size) => input.resized([size.width as f32, size.height as f32]),
+            WindowEvent::Resized(size) => input.resized(size_array(size)),
             WindowEvent::ScaleFactorChanged {
                 ref new_inner_size, ..
-            } => input.resized([new_inner_size.width as f32, new_inner_size.height as f32]),
+            } => input.resized(size_array(**new_inner_size)),
             WindowEvent::CloseRequested => {
                 if input.close_requested() {
                     return Flow::Quit;
@@ -140,7 +140,7 @@ impl Translator {
                     },
                 ..
             } => {
-                let key = virtual_keycode.and_then(keys::from_winit);
+                let key = virtual_keycode.map(keys::from_winit);
                 match state {
                     ElementState::Pressed => {
                         self.last_scancode = self.current_scancode;
@@ -285,10 +285,7 @@ struct Pacer {
 
 impl Pacer {
     fn after_frame(&mut self, now: Instant, period: Duration) -> Instant {
-        self.next += period;
-        if self.next < now {
-            self.next = now;
-        }
+        self.next = next_frame_time(self.next, period, now);
         return self.next;
     }
 }
@@ -334,7 +331,6 @@ impl FrameTimes {
     }
 }
 
-// what the app gets to know the window by
 struct Shell {
     window: Window,
     fps: FpsCounter,
@@ -348,7 +344,7 @@ impl Host for Shell {
     }
 
     fn drawable_size(&self) -> [f32; 2] {
-        return size_of(&self.window);
+        return size_array(self.window.inner_size());
     }
 
     fn set_title(&mut self, title: &str) {
@@ -367,9 +363,8 @@ impl Host for Shell {
     }
 }
 
-fn size_of(window: &Window) -> [f32; 2] {
-    let PhysicalSize { width, height } = window.inner_size();
-    return [width as f32, height as f32];
+fn size_array(size: PhysicalSize<u32>) -> [f32; 2] {
+    return [size.width as f32, size.height as f32];
 }
 
 // field order matters: the surface has to go before the window it draws on
@@ -467,7 +462,6 @@ impl SoftwareRunner {
     }
 }
 
-/// Runs the app in a window of its own that's drawn on the CPU, with no GPU involved.
 pub fn run(
     project: OctamedicProject,
     config: Config,
@@ -487,12 +481,7 @@ pub fn run(
         .with_visible(false)
         .build(&event_loop)
         .map_err(|error| GameError::WindowError(error.to_string()))?;
-    let placement = start_placement(&window, video);
-    if let Some(position) = placement.position {
-        window.set_outer_position(position);
-    }
-    let [width, height] = placement.size;
-    window.set_inner_size(PhysicalSize::new(width as u32, height as u32));
+    place_window(&window, video);
     window.set_visible(true);
     #[cfg(windows)]
     crate::system_keys::keep_menu_closed(&window);
@@ -501,7 +490,7 @@ pub fn run(
         .map_err(|error| GameError::RenderError(error.to_string()))?;
     let surface = unsafe { softbuffer::Surface::new(&context, &window) }
         .map_err(|error| GameError::RenderError(error.to_string()))?;
-    let drawable_size = size_of(&window);
+    let drawable_size = size_array(window.inner_size());
     let app = App::new(drawable_size, project, config, config_path, errors.to_vec())
         .map_err(|error| GameError::ResourceLoadError(error.to_string()))?;
     icon::set_window_icons(&window)?;

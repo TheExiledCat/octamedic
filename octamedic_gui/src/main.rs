@@ -7,15 +7,19 @@ use ggez::{
     Context, ContextBuilder, GameError, GameResult,
     conf::{Backend, WindowMode, WindowSetup},
     event,
-    winit::{dpi::PhysicalPosition, monitor::MonitorHandle, window::Window},
+    winit::{
+        dpi::{PhysicalPosition, PhysicalSize},
+        monitor::MonitorHandle,
+        window::Window,
+    },
 };
+use octamedic_config::{Config, GraphicsBackend, LoadedConfig};
 use octamedic_core::{amiga::clock::VideoStandard, data::project::OctamedicProject};
 use rustuition::screen::Screen;
 
 use crate::{
     app::{
         app::App,
-        config::{Config, GraphicsBackend, LoadedConfig},
         files::{self, shortcuts::ShortcutsConfig},
         icon, screen,
     },
@@ -188,6 +192,17 @@ pub fn start_placement(window: &Window, video: VideoStandard) -> Placement {
         centered(&monitor, outer)
     });
     return Placement { size, position };
+}
+
+pub fn place_window(window: &Window, video: VideoStandard) {
+    let Placement {
+        size: [width, height],
+        position,
+    } = start_placement(window, video);
+    if let Some(position) = position {
+        window.set_outer_position(position);
+    }
+    window.set_inner_size(PhysicalSize::new(width as u32, height as u32));
 }
 
 fn open_window(ctx: &mut Context, mode: WindowMode, video: VideoStandard) -> GameResult {

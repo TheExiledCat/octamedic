@@ -13,12 +13,10 @@ use std::{
 };
 
 use mmd::mmd::{conversion::FromModule, error::MmdError, parser::OctamedMMDParser};
-use octamedic_config::config_file;
-pub use octamedic_config::{get_config_directory_root, missing};
+use octamedic_config::{FOLDER_ROOT_NAME, config_file, get_config_directory_root, missing};
 use octamedic_core::data::project::OctamedicProject;
 pub use shortcuts::{Shortcut, get_shortcuts};
 
-const FOLDER_ROOT_NAME: &str = "octamedic";
 const SHORTCUTS_FILE_NAME: &str = "shortcuts.toml";
 
 pub const KEYBINDS_FILE_NAME: &str = "keybinds.toml";

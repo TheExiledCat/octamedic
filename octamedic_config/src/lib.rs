@@ -10,7 +10,7 @@ use std::{
 use octamedic_core::{amiga::clock::VideoStandard, import::sample::SampleChannel};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-const FOLDER_ROOT_NAME: &str = "octamedic";
+pub const FOLDER_ROOT_NAME: &str = "octamedic";
 const CONFIG_FILE_NAME: &str = "config.toml";
 
 pub use octamedic_core::midi::MAX_OFFSET_MS;
@@ -27,7 +27,7 @@ pub fn get_config_directory_root() -> Option<PathBuf> {
     return dirs::config_local_dir().map(|dir| dir.join(FOLDER_ROOT_NAME));
 }
 
-pub fn get_config_file_path() -> io::Result<PathBuf> {
+fn get_config_file_path() -> io::Result<PathBuf> {
     return config_file(CONFIG_FILE_NAME);
 }
 
@@ -50,7 +50,6 @@ pub fn open_in_file_manager(folder: &Path) -> io::Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    // reap it so it doesn't stay a zombie
     thread::spawn(move || child.wait());
     return Ok(());
 }
@@ -393,18 +392,16 @@ impl Config {
                 );
             }
         };
-        match toml::from_str(&content) {
-            Ok(config) => return (config, None),
+        return match toml::from_str(&content) {
+            Ok(config) => (config, None),
             Err(error) => {
-                // preserve the damaged file so the user can inspect or recover it
-                let bak = path.with_extension("toml.bak");
-                let _ = fs::rename(path, &bak);
-                return (
+                let _ = fs::rename(path, path.with_extension("toml.bak"));
+                (
                     Self::default(),
                     Some(format!("Couldn't parse {}: {error}", path.display())),
-                );
+                )
             }
-        }
+        };
     }
 
     pub fn save_to_path(&self, path: &Path) -> io::Result<()> {

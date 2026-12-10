@@ -6,6 +6,7 @@ use std::{
 
 use ggez::winit::{dpi::PhysicalSize, window::Window};
 use image::ImageError;
+use octamedic_config::Config;
 use octamedic_core::{
     amiga::clock::VideoStandard, data::project::OctamedicProject, engine::handle::EngineHandle,
 };
@@ -22,8 +23,7 @@ use rustuition::{
 use crate::macos;
 use crate::{
     app::{
-        config::Config, keypad, main_view::MainView, prompt, screen, state::AppState,
-        window_shape::WindowShape,
+        keypad, main_view::MainView, prompt, screen, state::AppState, window_shape::WindowShape,
     },
     framework::{
         dialog_stack::DialogStack,
@@ -153,12 +153,10 @@ impl App {
     // vsync is off, frames get paced to the PAL or NTSC rate by hand. fixed schedule so
     // oversleeping doesn't pile up, a late frame just restarts it, no catching up
     pub fn wait_for_next_frame(&mut self) {
-        self.next_frame += Duration::from_secs(1) / self.video.clock().frame_rate;
         let now = Instant::now();
-        match self.next_frame.checked_duration_since(now) {
-            Some(rest) => std::thread::sleep(rest),
-            None => self.next_frame = now,
-        }
+        let period = Duration::from_secs(1) / self.video.clock().frame_rate;
+        self.next_frame = next_frame_time(self.next_frame, period, now);
+        std::thread::sleep(self.next_frame.saturating_duration_since(now));
     }
 
     fn fit_viewport(&mut self, drawable_size: [f32; 2]) {
@@ -411,7 +409,7 @@ impl App {
         } else {
             self.held_keys.remove(&key);
         }
-        if let Some(modifier) = modifier(key) {
+        if let Some(modifier) = key.modifier() {
             self.mods = match held {
                 true => self.mods | modifier,
                 false => self.mods - modifier,
@@ -423,18 +421,12 @@ impl App {
         return self
             .held_keys
             .iter()
-            .any(|&key| key != released && modifier(key).is_none());
+            .any(|&key| key != released && key.modifier().is_none());
     }
 }
 
-fn modifier(key: KeyCode) -> Option<KeyMods> {
-    return match key {
-        KeyCode::LShift | KeyCode::RShift => Some(KeyMods::SHIFT),
-        KeyCode::LControl | KeyCode::RControl => Some(KeyMods::CTRL),
-        KeyCode::LAlt | KeyCode::RAlt => Some(KeyMods::ALT),
-        KeyCode::LWin | KeyCode::RWin => Some(KeyMods::LOGO),
-        _ => None,
-    };
+pub fn next_frame_time(previous: Instant, period: Duration, now: Instant) -> Instant {
+    return (previous + period).max(now);
 }
 
 // every quit ends up here: QUIT and Ctrl+Q once they've asked about unsaved changes, and the
@@ -606,7 +598,7 @@ mod tests {
         assert_eq!(screens.events, [press, release]);
         let key = Event::Key {
             key: KeyCode::Space,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         route(&mut state, &mut screens, &key);
@@ -677,7 +669,7 @@ mod tests {
         route(&mut state, &mut main, mouse(false, 170, 22));
         let no = Event::Key {
             key: KeyCode::N,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         route(&mut state, &mut main, no);
@@ -743,7 +735,7 @@ mod tests {
     fn answer(state: &mut AppState, key: KeyCode) {
         let event = Event::Key {
             key,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         assert!(prompt::handle_event(state, &event));

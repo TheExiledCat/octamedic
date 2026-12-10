@@ -1,10 +1,10 @@
+use octamedic_config::SavedMidiPort;
 use octamedic_core::midi::{MAX_OFFSET_MS, MidiDevice, find_device, input_devices, output_devices};
 use rustuition::gadgets::dialog::{Dropdown, Label, NumberField};
 
 use crate::{
     app::{
         audio_devices::{WIDTH, shortened},
-        config::SavedMidiPort,
         state::AppState,
     },
     framework::{event::Event, widgets::Dialog},

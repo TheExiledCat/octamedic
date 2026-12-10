@@ -1,3 +1,4 @@
+use octamedic_config::FilterConfig;
 use rustuition::{
     filters::{
         AdjustableFilter, ChromaticAberration, ColorAdjust, Curvature, Noise, Scanlines, VhsWobble,
@@ -12,10 +13,7 @@ use rustuition::{
     target::Framebuffer,
 };
 
-use crate::{
-    app::{config::FilterConfig, state::AppState},
-    framework::widgets::Dialog,
-};
+use crate::{app::state::AppState, framework::widgets::Dialog};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterKind {
@@ -354,7 +352,7 @@ mod tests {
 
     #[test]
     fn unknown_kinds_and_settings_are_left_out() {
-        let config: crate::app::config::Config = toml::from_str(
+        let config: octamedic_config::Config = toml::from_str(
             "[[filters]]\nkind = \"fisheye\"\n\n[[filters]]\nkind = \"noise\"\nsparkle = 3.0\n",
         )
         .unwrap();

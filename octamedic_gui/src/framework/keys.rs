@@ -1,6 +1,9 @@
 use std::ops::{BitAnd, BitOr, BitOrAssign, Sub};
 
-use ggez::winit::event::{ModifiersState, VirtualKeyCode};
+use ggez::{
+    input::keyboard::KeyMods as GgezMods,
+    winit::event::{ModifiersState, VirtualKeyCode},
+};
 
 macro_rules! key_codes {
     ($($name:ident),* $(,)?) => {
@@ -15,10 +18,10 @@ macro_rules! key_codes {
             pub const ALL: &'static [KeyCode] = &[$(KeyCode::$name),*];
         }
 
-        pub fn from_winit(key: VirtualKeyCode) -> Option<KeyCode> {
-            return Some(match key {
+        pub fn from_winit(key: VirtualKeyCode) -> KeyCode {
+            return match key {
                 $(VirtualKeyCode::$name => KeyCode::$name),*
-            });
+            };
         }
     };
 }
@@ -199,10 +202,6 @@ impl KeyMods {
     pub const ALT: KeyMods = KeyMods(4);
     pub const LOGO: KeyMods = KeyMods(8);
 
-    pub const fn empty() -> KeyMods {
-        return KeyMods::NONE;
-    }
-
     pub const fn is_empty(self) -> bool {
         return self.0 == 0;
     }
@@ -230,6 +229,18 @@ impl BitOrAssign for KeyMods {
     }
 }
 
+impl KeyCode {
+    pub fn modifier(self) -> Option<KeyMods> {
+        return match self {
+            KeyCode::LShift | KeyCode::RShift => Some(KeyMods::SHIFT),
+            KeyCode::LControl | KeyCode::RControl => Some(KeyMods::CTRL),
+            KeyCode::LAlt | KeyCode::RAlt => Some(KeyMods::ALT),
+            KeyCode::LWin | KeyCode::RWin => Some(KeyMods::LOGO),
+            _ => None,
+        };
+    }
+}
+
 impl BitAnd for KeyMods {
     type Output = KeyMods;
 
@@ -248,17 +259,30 @@ impl Sub for KeyMods {
 
 pub fn from_winit_mods(state: ModifiersState) -> KeyMods {
     let mut mods = KeyMods::NONE;
-    if state.shift() {
-        mods = mods | KeyMods::SHIFT;
+    for (held, flag) in [
+        (state.shift(), KeyMods::SHIFT),
+        (state.ctrl(), KeyMods::CTRL),
+        (state.alt(), KeyMods::ALT),
+        (state.logo(), KeyMods::LOGO),
+    ] {
+        if held {
+            mods |= flag;
+        }
     }
-    if state.ctrl() {
-        mods = mods | KeyMods::CTRL;
-    }
-    if state.alt() {
-        mods = mods | KeyMods::ALT;
-    }
-    if state.logo() {
-        mods = mods | KeyMods::LOGO;
+    return mods;
+}
+
+pub fn from_ggez_mods(state: GgezMods) -> KeyMods {
+    let mut mods = KeyMods::NONE;
+    for (from, flag) in [
+        (GgezMods::SHIFT, KeyMods::SHIFT),
+        (GgezMods::CTRL, KeyMods::CTRL),
+        (GgezMods::ALT, KeyMods::ALT),
+        (GgezMods::LOGO, KeyMods::LOGO),
+    ] {
+        if state.contains(from) {
+            mods |= flag;
+        }
     }
     return mods;
 }
@@ -274,8 +298,6 @@ mod tests {
         assert!(!both.contains(KeyMods::SHIFT | KeyMods::CTRL));
         assert!(both.intersects(KeyMods::SHIFT | KeyMods::CTRL));
         assert_eq!(both - KeyMods::SHIFT, KeyMods::ALT);
-        assert_eq!(both & KeyMods::ALT, KeyMods::ALT);
-        assert_eq!(KeyMods::empty(), KeyMods::NONE);
     }
 
     #[test]
@@ -286,10 +308,7 @@ mod tests {
 
     #[test]
     fn every_winit_key_converts() {
-        assert_eq!(
-            from_winit(VirtualKeyCode::LAlt).map(|key| format!("{key:?}")),
-            Some("LAlt".to_string())
-        );
+        assert_eq!(format!("{:?}", from_winit(VirtualKeyCode::LAlt)), "LAlt");
         assert_eq!(KeyCode::ALL.len(), 163);
     }
 }

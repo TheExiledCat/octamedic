@@ -6,7 +6,7 @@ use std::{
 };
 
 use mmd::{mmd::module::SONG_TRACKS, utility::note::SEMITONES_PER_OCTAVE};
-use octamedic_config::PREVIEW_GAIN_RANGE;
+use octamedic_config::{Config, PREVIEW_GAIN_RANGE, SavedMidiPort};
 use octamedic_core::{
     amiga::{clock::VideoStandard, paula::PlayerMode},
     data::{
@@ -38,7 +38,6 @@ use crate::{
         block_range::{BlockRange, Cell},
         chord::HeldChord,
         clipboard::Clipboard,
-        config::{Config, SavedMidiPort},
         cursor::EditCursor,
         files::{browser::Browser, load_instrument::play_decoded_preview, preview::PreviewWorker},
         history::History,
@@ -2228,7 +2227,7 @@ mod tests {
         assert_eq!(unsaved.song().name(), "changed");
         let yes = Event::Key {
             key: KeyCode::Y,
-            mods: KeyMods::empty(),
+            mods: KeyMods::NONE,
             repeat: false,
         };
         assert!(prompt::handle_event(&mut unsaved, &yes));

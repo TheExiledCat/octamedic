@@ -13,7 +13,7 @@ use std::{
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
-use crate::{alert, app::files};
+use crate::alert;
 
 const FILE_NAME: &str = "crash.log";
 const MOST_NOTES: usize = 50;
@@ -26,7 +26,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Where the last crash is written: the config folder, or the temp folder if there isn't one.
 pub fn path() -> PathBuf {
-    let folder = files::get_config_directory_root().unwrap_or_else(std::env::temp_dir);
+    let folder = octamedic_config::get_config_directory_root().unwrap_or_else(std::env::temp_dir);
     return folder.join(FILE_NAME);
 }
 

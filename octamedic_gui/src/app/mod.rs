@@ -31,8 +31,6 @@ pub mod title_bar;
 pub mod transpose;
 pub mod window_shape;
 
-pub use octamedic_config as config;
-
 // NTSC is the PAL screen with the bottom cut off, so the footer goes first
 pub const fn screen(video: VideoStandard) -> Screen {
     return match video {
