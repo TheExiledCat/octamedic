@@ -235,16 +235,19 @@ impl App {
         self.viewport = screen(self.video).viewport(drawable_size, self.scale_mode);
     }
 
-    // the key flips whatever the window is doing now, which isn't always what the config says: the
-    // system can take a window out of fullscreen on its own
     fn follow_fullscreen(&mut self, window: &Window) {
-        if self.state.take_fullscreen_toggle() {
-            self.state.set_fullscreen(window.fullscreen().is_none());
-            self.fullscreen.forget();
+        let now = Instant::now();
+        if self
+            .fullscreen
+            .left_by_system(window.fullscreen().is_some(), now)
+        {
+            self.state.set_fullscreen(false);
         }
-        let [width, height] = screen(self.video).window_size(1.0);
-        let needed = [width.ceil() as u32, height.ceil() as u32];
-        match self.fullscreen.step(self.state.fullscreen(), needed) {
+        if self.state.take_fullscreen_toggle() {
+            self.state.set_fullscreen(!self.state.fullscreen());
+        }
+        let needed = fullscreen::screen_pixels(self.video);
+        match self.fullscreen.step(self.state.fullscreen(), needed, now) {
             Some(Step::Enter) => fullscreen::enter(window, needed),
             Some(Step::Leave) => fullscreen::leave(window),
             None => {}

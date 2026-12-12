@@ -1,41 +1,61 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cmp::Reverse,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 
 use ggez::winit::{
     monitor::{MonitorHandle, VideoMode},
     window::{Fullscreen, Window},
 };
+use octamedic_core::amiga::clock::VideoStandard;
 
-use crate::crash_log;
+use crate::{app::screen, crash_log};
 
-/// A video mode as the monitor lists it: size in pixels, refresh rate in millihertz and bit depth.
-pub type ModeSpec = ([u32; 2], u32, u16);
+// size in pixels, refresh rate in millihertz and bit depth
+type ModeSpec = ([u32; 2], u32, u16);
 
 // 59.94 Hz and 60 Hz are the same rate to anyone, and the desktop and the low modes often
 // disagree by that much
 const SAME_REFRESH: u32 = 500;
+// how long the window gets to show it's in fullscreen before that counts as the system having
+// taken it out: Wayland only says so once the compositor has answered
+const SETTLE: Duration = Duration::from_secs(1);
 const FOUR_BY_THREE: f32 = 4.0 / 3.0;
 
-/// The smallest of `modes` that holds `needed` pixels, or none when they're all too small. Among
-/// the ones that fit it goes for the desktop's refresh rate, then 32 bit colour, then the least
-/// pixels, then a shape closest to 4:3 or the monitor's own. Gives the index in `modes`.
-pub fn pick_mode(
+/// The pixels the whole screen takes at 1x, which is what the monitor's mode has to hold.
+pub fn screen_pixels(video: VideoStandard) -> [u32; 2] {
+    let [width, height] = screen(video).window_size(1.0);
+    return [width.ceil() as u32, height.ceil() as u32];
+}
+
+// The index of the smallest of `modes` that holds `needed` pixels, or none when they're all too
+// small. Among the ones that fit it goes for the desktop's refresh rate, then 32 bit colour, then
+// the least pixels, then a shape closest to 4:3 or the monitor's. What's left is told apart by
+// the modes themselves, so the order the monitor lists them in doesn't matter.
+fn pick_mode(
     modes: &[ModeSpec],
     needed: [u32; 2],
     monitor: [u32; 2],
     desktop_refresh: Option<u32>,
 ) -> Option<usize> {
+    // some platforms report 0 when they don't know
+    let desktop_refresh = desktop_refresh.filter(|&rate| rate > 0);
     let monitor_shape = shape(monitor);
     let rank = |&(size, refresh, depth): &ModeSpec| {
-        let other_refresh =
-            desktop_refresh.is_some_and(|rate| refresh.abs_diff(rate) > SAME_REFRESH);
+        let distance = desktop_refresh.map_or(0, |rate| refresh.abs_diff(rate));
         let off_shape = (shape(size) - FOUR_BY_THREE)
             .abs()
             .min((shape(size) - monitor_shape).abs());
         return (
-            other_refresh,
+            distance > SAME_REFRESH,
             depth != 32,
             size[0] as u64 * size[1] as u64,
             (off_shape * 1000.0) as u32,
+            distance,
+            size,
+            Reverse(refresh),
+            Reverse(depth),
         );
     };
     return modes
@@ -50,15 +70,15 @@ fn shape([width, height]: [u32; 2]) -> f32 {
     return width as f32 / height.max(1) as f32;
 }
 
-/// What to ask the window for, to bring it to the fullscreen state that's wanted.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
     Enter,
     Leave,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Applied {
+    #[default]
     Windowed,
     // the size of the screen the mode was picked for
     Fullscreen([u32; 2]),
@@ -67,37 +87,45 @@ enum Applied {
 /// Remembers what the window was last asked for, so it's asked again only when that's different:
 /// the mode is picked again if the screen needs another size, but not every frame.
 pub struct FullscreenState {
-    applied: Option<Applied>,
+    applied: Applied,
+    asked_at: Instant,
 }
 
 impl Default for FullscreenState {
     fn default() -> Self {
         return Self {
-            applied: Some(Applied::Windowed),
+            applied: Applied::Windowed,
+            asked_at: Instant::now(),
         };
     }
 }
 
 impl FullscreenState {
-    /// Not knowing what state the window is in, after it's been toggled or taken out of
-    /// fullscreen by something else, so the next step asks for the wanted state again.
-    pub fn forget(&mut self) {
-        self.applied = None;
-    }
-
-    pub fn step(&mut self, wanted: bool, needed: [u32; 2]) -> Option<Step> {
+    pub fn step(&mut self, wanted: bool, needed: [u32; 2], now: Instant) -> Option<Step> {
         let target = match wanted {
             true => Applied::Fullscreen(needed),
             false => Applied::Windowed,
         };
-        if self.applied == Some(target) {
+        if self.applied == target {
             return None;
         }
-        self.applied = Some(target);
+        self.applied = target;
+        self.asked_at = now;
         return Some(match wanted {
             true => Step::Enter,
             false => Step::Leave,
         });
+    }
+
+    /// Whether the window is out of the fullscreen it was asked for, which the system can do
+    /// without being asked. Once that's said the window counts as not asked for anything.
+    pub fn left_by_system(&mut self, in_fullscreen: bool, now: Instant) -> bool {
+        let asked_for_fullscreen = matches!(self.applied, Applied::Fullscreen(_));
+        if in_fullscreen || !asked_for_fullscreen || now < self.asked_at + SETTLE {
+            return false;
+        }
+        self.applied = Applied::Windowed;
+        return true;
     }
 }
 
@@ -116,40 +144,47 @@ pub fn enter(window: &Window, needed: [u32; 2]) {
         window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         return;
     };
-    let mut modes: Vec<VideoMode> = monitor.video_modes().collect();
-    let specs: Vec<ModeSpec> = modes.iter().map(spec).collect();
-    let monitor_size = monitor.size();
-    let picked = pick_mode(
-        &specs,
-        needed,
-        [monitor_size.width, monitor_size.height],
-        monitor.refresh_rate_millihertz(),
-    );
-    match picked {
-        Some(index) => {
-            let mode = modes.swap_remove(index);
+    match exclusive_mode(&monitor, needed) {
+        Some(mode) => {
+            let size = mode.size();
             note_once(format!(
                 "Fullscreen at {}x{} for a {}x{} screen",
-                mode.size().width,
-                mode.size().height,
-                needed[0],
-                needed[1]
+                size.width, size.height, needed[0], needed[1]
             ));
             window.set_fullscreen(Some(Fullscreen::Exclusive(mode)));
         }
         None => {
-            note_once(describe_fallback(&monitor, needed));
+            note_once(format!(
+                "Fullscreen: {} has no video mode to use for {}x{}, so it's borderless on the desktop",
+                monitor.name().unwrap_or_else(|| "the monitor".to_owned()),
+                needed[0],
+                needed[1]
+            ));
             window.set_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
         }
     }
 }
 
-/// Back to the window, which also puts the monitor's mode back. winit on X11 doesn't do that when
-/// the window goes away, so quitting has to call this first.
+/// Back to the window, which also puts the monitor's mode back. The runners call this on every
+/// way out, since the process can end before the window is dropped.
 pub fn leave(window: &Window) {
     if window.fullscreen().is_some() {
         window.set_fullscreen(None);
     }
+}
+
+fn exclusive_mode(monitor: &MonitorHandle, needed: [u32; 2]) -> Option<VideoMode> {
+    let mut modes: Vec<VideoMode> = monitor.video_modes().collect();
+    let specs: Vec<ModeSpec> = modes.iter().map(spec).collect();
+    let size = monitor.size();
+    let index = pick_mode(
+        &specs,
+        needed,
+        [size.width, size.height],
+        monitor.refresh_rate_millihertz(),
+    )?;
+    let mode = modes.swap_remove(index);
+    return mode_is_accepted(monitor, specs[index]).then_some(mode);
 }
 
 fn spec(mode: &VideoMode) -> ModeSpec {
@@ -161,13 +196,48 @@ fn spec(mode: &VideoMode) -> ModeSpec {
     );
 }
 
-fn describe_fallback(monitor: &MonitorHandle, needed: [u32; 2]) -> String {
-    return format!(
-        "Fullscreen: none of {}'s video modes hold {}x{}, so it's borderless on the desktop",
-        monitor.name().unwrap_or_else(|| "the monitor".to_owned()),
-        needed[0],
-        needed[1]
-    );
+// winit on Windows panics when the mode change fails, so the system gets asked first
+#[cfg(windows)]
+fn mode_is_accepted(monitor: &MonitorHandle, (size, millihertz, depth): ModeSpec) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CDS_TEST, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
+        EnumDisplaySettingsExW,
+    };
+
+    let Some(name) = monitor.name() else {
+        return false;
+    };
+    let device: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    for index in 0.. {
+        let mut mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        if unsafe { EnumDisplaySettingsExW(device.as_ptr(), index, &mut mode, 0) } == 0 {
+            break;
+        }
+        let same = [mode.dmPelsWidth, mode.dmPelsHeight] == size
+            && mode.dmDisplayFrequency * 1000 == millihertz
+            && mode.dmBitsPerPel as u16 == depth;
+        if same {
+            let result = unsafe {
+                ChangeDisplaySettingsExW(
+                    device.as_ptr(),
+                    &mode,
+                    std::ptr::null_mut(),
+                    CDS_TEST,
+                    std::ptr::null(),
+                )
+            };
+            return result == DISP_CHANGE_SUCCESSFUL;
+        }
+    }
+    return false;
+}
+
+#[cfg(not(windows))]
+fn mode_is_accepted(_monitor: &MonitorHandle, _mode: ModeSpec) -> bool {
+    return true;
 }
 
 // the notes go in crash.log, and toggling shouldn't fill them up
@@ -197,10 +267,7 @@ fn on_wayland(_window: &Window) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use octamedic_core::amiga::clock::VideoStandard;
-
     use super::*;
-    use crate::app::screen;
 
     const SCREEN: [u32; 2] = [640, 512];
     const MONITOR: [u32; 2] = [1920, 1080];
@@ -211,11 +278,6 @@ mod tests {
 
     fn mode(width: u32, height: u32, hertz: u32) -> ModeSpec {
         return ([width, height], hertz * 1000, 32);
-    }
-
-    fn needed(video: VideoStandard) -> [u32; 2] {
-        let [width, height] = screen(video).window_size(1.0);
-        return [width.ceil() as u32, height.ceil() as u32];
     }
 
     #[test]
@@ -275,6 +337,24 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_refresh_rate_is_an_unknown_one() {
+        let modes = [mode(1024, 768, 60), mode(800, 600, 75)];
+        assert_eq!(pick(&modes, Some(0)), pick(&modes, None));
+        let zero = [([1024, 768], 0, 32), mode(1024, 768, 60)];
+        assert_eq!(pick(&zero, Some(0)), Some(mode(1024, 768, 60)));
+    }
+
+    #[test]
+    fn equal_candidates_are_chosen_whatever_the_order() {
+        let modes = [mode(800, 600, 60), mode(800, 600, 75), mode(800, 600, 50)];
+        let mut reversed = modes;
+        reversed.reverse();
+        assert_eq!(pick(&modes, None), pick(&reversed, None));
+        assert_eq!(pick(&modes, None), Some(mode(800, 600, 75)));
+        assert_eq!(pick(&modes, Some(59_900)), Some(mode(800, 600, 60)));
+    }
+
+    #[test]
     fn nothing_big_enough_means_borderless() {
         let modes = [mode(640, 480, 60), mode(800, 480, 60)];
         assert_eq!(pick(&modes, Some(60_000)), None);
@@ -284,11 +364,21 @@ mod tests {
     #[test]
     fn pal_and_ntsc_need_the_same_window() {
         // NTSC has fewer, taller pixels, and shows the same picture
-        assert_eq!(needed(VideoStandard::Pal), SCREEN);
-        assert_eq!(needed(VideoStandard::Ntsc), SCREEN);
+        assert_eq!(screen_pixels(VideoStandard::Pal), SCREEN);
+        assert_eq!(screen_pixels(VideoStandard::Ntsc), SCREEN);
         let modes = [mode(800, 600, 60), mode(640, 512, 60)];
-        let pal = pick_mode(&modes, needed(VideoStandard::Pal), MONITOR, Some(60_000));
-        let ntsc = pick_mode(&modes, needed(VideoStandard::Ntsc), MONITOR, Some(60_000));
+        let pal = pick_mode(
+            &modes,
+            screen_pixels(VideoStandard::Pal),
+            MONITOR,
+            Some(60_000),
+        );
+        let ntsc = pick_mode(
+            &modes,
+            screen_pixels(VideoStandard::Ntsc),
+            MONITOR,
+            Some(60_000),
+        );
         assert_eq!(pal, ntsc);
     }
 
@@ -308,31 +398,36 @@ mod tests {
 
     #[test]
     fn it_asks_once_per_change() {
+        let now = Instant::now();
         let mut fullscreen = FullscreenState::default();
-        assert_eq!(fullscreen.step(false, SCREEN), None);
-        assert_eq!(fullscreen.step(true, SCREEN), Some(Step::Enter));
-        assert_eq!(fullscreen.step(true, SCREEN), None);
-        assert_eq!(fullscreen.step(false, SCREEN), Some(Step::Leave));
-        assert_eq!(fullscreen.step(false, SCREEN), None);
+        assert_eq!(fullscreen.step(false, SCREEN, now), None);
+        assert_eq!(fullscreen.step(true, SCREEN, now), Some(Step::Enter));
+        assert_eq!(fullscreen.step(true, SCREEN, now), None);
+        assert_eq!(fullscreen.step(false, SCREEN, now), Some(Step::Leave));
+        assert_eq!(fullscreen.step(false, SCREEN, now), None);
     }
 
     #[test]
     fn a_new_screen_size_picks_the_mode_again() {
+        let now = Instant::now();
         let mut fullscreen = FullscreenState::default();
-        assert_eq!(fullscreen.step(true, SCREEN), Some(Step::Enter));
-        assert_eq!(fullscreen.step(true, [640, 400]), Some(Step::Enter));
-        assert_eq!(fullscreen.step(true, [640, 400]), None);
+        assert_eq!(fullscreen.step(true, SCREEN, now), Some(Step::Enter));
+        assert_eq!(fullscreen.step(true, [640, 400], now), Some(Step::Enter));
+        assert_eq!(fullscreen.step(true, [640, 400], now), None);
     }
 
     #[test]
-    fn forgetting_asks_again_for_either_state() {
+    fn the_system_taking_the_window_out_is_noticed_once_it_has_had_time_to_get_in() {
+        let now = Instant::now();
+        let later = now + SETTLE;
         let mut fullscreen = FullscreenState::default();
-        fullscreen.forget();
-        assert_eq!(fullscreen.step(false, SCREEN), Some(Step::Leave));
-        fullscreen.forget();
-        assert_eq!(fullscreen.step(false, SCREEN), Some(Step::Leave));
-        assert_eq!(fullscreen.step(false, SCREEN), None);
-        fullscreen.forget();
-        assert_eq!(fullscreen.step(true, SCREEN), Some(Step::Enter));
+        assert!(!fullscreen.left_by_system(false, later));
+        fullscreen.step(true, SCREEN, now);
+        assert!(!fullscreen.left_by_system(true, later));
+        assert!(!fullscreen.left_by_system(false, now));
+        assert!(fullscreen.left_by_system(false, later));
+        assert!(!fullscreen.left_by_system(false, later));
+        assert_eq!(fullscreen.step(false, SCREEN, later), None);
+        assert_eq!(fullscreen.step(true, SCREEN, later), Some(Step::Enter));
     }
 }

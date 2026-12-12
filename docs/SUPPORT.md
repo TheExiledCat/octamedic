@@ -309,8 +309,8 @@ crashes or is killed while it's fullscreen, the monitor may stay at the low reso
 A few more things about fullscreen:
 
 - On Wayland there's no way to change the resolution, so fullscreen uses your desktop resolution
-  and OctaMEDIC scales its picture up to it. Run it through XWayland (`WAYLAND_DISPLAY= ./octamedic_gui`) to
-  get the low resolution.
+  and OctaMEDIC scales its picture up to it. Run it through XWayland
+  (`WAYLAND_DISPLAY= ./octamedic_gui`) to get the low resolution.
 - On a widescreen monitor the low resolution is 4:3 or close to it, and the monitor or graphics
   driver may stretch it across the whole screen. Look for a "maintain aspect ratio" (or
   "scaling: preserve aspect ratio") setting in the graphics driver's control panel or the

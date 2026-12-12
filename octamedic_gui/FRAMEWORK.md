@@ -127,10 +127,12 @@ asks the window, once a frame (`follow_fullscreen`), so both runners get it thro
 `app/fullscreen.rs` picks the video mode: of the current monitor's modes that hold the screen at 1x
 (640x512 for PAL and NTSC alike), the one with the desktop's refresh rate, then 32 bit colour, then
 the fewest pixels, then the shape closest to 4:3 or the monitor's. With none that fit, and on
-Wayland, which ignores `Fullscreen::Exclusive`, it's `Fullscreen::Borderless`. Leaving fullscreen
-is what puts the monitor's mode back, and winit on X11 does it for no other reason, so the runners
-call `fullscreen::leave` when the app closes. `fullscreen` in `config.toml` is the state wanted; the
-key flips what the window is doing, not the config.
+Wayland, which ignores `Fullscreen::Exclusive`, it's `Fullscreen::Borderless`. winit on Windows
+panics if the mode change fails, so on Windows the picked mode is tried with `CDS_TEST` first and
+a refused one gets `Borderless` too. Leaving fullscreen is what puts the monitor's mode back, so
+the runners call `fullscreen::leave` on every way out. `fullscreen` in `config.toml` is the state
+wanted: the key flips it, and it's set to `false` if the window is found out of fullscreen a
+second after it was asked to go in (the window manager can do that).
 
 Ctrl+F11 opens the screen filters (`app/screen_filters.rs`), a list of rustuition's filters in the
 order they run (scanlines, chroma, VHS wobble, colour, curvature, vignette and noise), with Toggle

@@ -28,7 +28,7 @@ softbuffer = "0.3.4"
 
 [target.'cfg(windows)'.dependencies]
 # for the crash alert; dirs and fs4 build this windows-sys already
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # to answer the app delegate's applicationShouldTerminate:, cpal builds it already
