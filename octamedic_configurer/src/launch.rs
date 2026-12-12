@@ -39,7 +39,7 @@ pub fn find_app() -> Option<AppLocation> {
 }
 
 /// Starts OctaMEDIC on its own, so closing the terminal doesn't close it.
-pub fn start(app: &AppLocation) -> io::Result<()> {
+pub fn start_app(app: &AppLocation) -> io::Result<()> {
     let mut command = match app {
         AppLocation::Program(path) => Command::new(path),
         AppLocation::Bundle(path) => {
@@ -134,6 +134,6 @@ mod tests {
     #[test]
     fn a_missing_program_fails_to_start() {
         let missing = AppLocation::Program(PathBuf::from("/definitely/not/octamedic_gui"));
-        assert!(start(&missing).is_err());
+        assert!(start_app(&missing).is_err());
     }
 }

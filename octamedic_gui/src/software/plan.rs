@@ -68,18 +68,23 @@ impl Scaler {
     }
 
     /// Writes only the `regions` from [`bands`](Self::bands), leaving the rest of `buffer` as it was.
-    pub(super) fn draw_regions(&self, frame: &[[u8; 3]], buffer: &mut [u32], regions: &[Region]) {
+    pub(super) fn draw_regions(
+        &self,
+        frame: &[[u8; 3]],
+        buffer: &mut [u32],
+        regions: &[DamageRegion],
+    ) {
         for region in regions {
             self.draw_rows(frame, buffer, region.y - self.top, region.height);
         }
     }
 
     /// The viewport as a region, or none when nothing of it is inside the window.
-    fn viewport_region(&self) -> Option<Region> {
+    fn viewport_region(&self) -> Option<DamageRegion> {
         if self.columns.is_empty() || self.rows.is_empty() {
             return None;
         }
-        return Some(Region {
+        return Some(DamageRegion {
             x: self.left,
             y: self.top,
             width: self.columns.len(),
@@ -89,8 +94,8 @@ impl Scaler {
 
     /// The window regions to rewrite when the source rows marked in `changed` differ, with
     /// neighbouring rows merged into one region.
-    fn bands(&self, changed: &[bool]) -> Vec<Region> {
-        let mut regions: Vec<Region> = Vec::new();
+    fn bands(&self, changed: &[bool]) -> Vec<DamageRegion> {
+        let mut regions: Vec<DamageRegion> = Vec::new();
         if self.columns.is_empty() {
             return regions;
         }
@@ -101,7 +106,7 @@ impl Scaler {
             let y = self.top + index;
             match regions.last_mut() {
                 Some(last) if last.y + last.height == y => last.height += 1,
-                _ => regions.push(Region {
+                _ => regions.push(DamageRegion {
                     x: self.left,
                     y,
                     width: self.columns.len(),
@@ -139,14 +144,14 @@ impl Scaler {
 
 /// A rectangle of window pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Region {
+pub(super) struct DamageRegion {
     x: usize,
     y: usize,
     width: usize,
     height: usize,
 }
 
-impl Region {
+impl DamageRegion {
     pub(super) fn damage(&self) -> Option<softbuffer::Rect> {
         return Some(softbuffer::Rect {
             x: u32::try_from(self.x).ok()?,
@@ -174,21 +179,21 @@ pub(super) fn changed_rows(
 
 /// What to do with a painted frame.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Plan {
+pub(super) enum PresentPlan {
     /// Nothing changed, so the window already shows it.
     Skip,
     /// Clear and write the whole window, present all of it.
     Full,
     /// Write and present only these regions; the rest of the buffer has to be the last frame.
-    Bands(Vec<Region>),
+    Bands(Vec<DamageRegion>),
 }
 
-impl Plan {
+impl PresentPlan {
     /// A buffer that isn't the last one presented has older pixels than the bands assume. softbuffer
     /// calls the last one age 1; the older ones would need the changes of several frames.
-    pub(super) fn for_age(self, age: u8) -> Plan {
+    pub(super) fn for_age(self, age: u8) -> PresentPlan {
         return match self {
-            Plan::Bands(_) if age != 1 => Plan::Full,
+            PresentPlan::Bands(_) if age != 1 => PresentPlan::Full,
             plan => plan,
         };
     }
@@ -196,7 +201,7 @@ impl Plan {
     /// How many window rows get written, for the bands.
     pub(super) fn rows(&self) -> u32 {
         return match self {
-            Plan::Bands(regions) => regions.iter().map(|region| region.height as u32).sum(),
+            PresentPlan::Bands(regions) => regions.iter().map(|region| region.height as u32).sum(),
             _ => 0,
         };
     }
@@ -204,11 +209,11 @@ impl Plan {
 
 /// Whether the window still shows the last painted frame, laid out like the next one.
 #[derive(Default)]
-pub(super) struct Shown {
+pub(super) struct PresentedFrame {
     valid: bool,
 }
 
-impl Shown {
+impl PresentedFrame {
     /// After anything that can leave the window's pixels lost or different: a resize, an expose,
     /// a failed present.
     pub(super) fn forget(&mut self) {
@@ -226,21 +231,21 @@ impl Shown {
         scaler: &Scaler,
         same_layout: bool,
         changed: Option<&[bool]>,
-    ) -> Plan {
+    ) -> PresentPlan {
         if !self.valid || !same_layout {
-            return Plan::Full;
+            return PresentPlan::Full;
         }
         let Some(changed) = changed else {
             return match scaler.viewport_region() {
-                Some(viewport) => Plan::Bands(vec![viewport]),
-                None => Plan::Full,
+                Some(viewport) => PresentPlan::Bands(vec![viewport]),
+                None => PresentPlan::Full,
             };
         };
         let bands = scaler.bands(changed);
         if bands.is_empty() {
-            return Plan::Skip;
+            return PresentPlan::Skip;
         }
-        return Plan::Bands(bands);
+        return PresentPlan::Bands(bands);
     }
 }
 
@@ -268,8 +273,8 @@ mod tests {
         return Viewport { x, y, w, h };
     }
 
-    fn region(y: usize, height: usize, x: usize, width: usize) -> Region {
-        return Region {
+    fn region(y: usize, height: usize, x: usize, width: usize) -> DamageRegion {
+        return DamageRegion {
             x,
             y,
             width,
@@ -277,8 +282,8 @@ mod tests {
         };
     }
 
-    fn ready() -> Shown {
-        let mut shown = Shown::default();
+    fn ready() -> PresentedFrame {
+        let mut shown = PresentedFrame::default();
         shown.remember();
         return shown;
     }
@@ -365,41 +370,53 @@ mod tests {
     fn an_unchanged_frame_is_skipped() {
         let scaler = Scaler::new(view(0.0, 0.0, 4.0, 4.0), [4, 4], [4, 4]);
         let plan = ready().plan(&scaler, true, Some(&[false; 4]));
-        assert_eq!(plan, Plan::Skip);
+        assert_eq!(plan, PresentPlan::Skip);
     }
 
     #[test]
     fn nothing_is_skipped_until_something_was_shown() {
         let scaler = Scaler::new(view(0.0, 0.0, 4.0, 4.0), [4, 4], [4, 4]);
-        let mut shown = Shown::default();
-        assert_eq!(shown.plan(&scaler, true, Some(&[false; 4])), Plan::Full);
+        let mut shown = PresentedFrame::default();
+        assert_eq!(
+            shown.plan(&scaler, true, Some(&[false; 4])),
+            PresentPlan::Full
+        );
         shown.remember();
-        assert_eq!(shown.plan(&scaler, true, Some(&[false; 4])), Plan::Skip);
+        assert_eq!(
+            shown.plan(&scaler, true, Some(&[false; 4])),
+            PresentPlan::Skip
+        );
         // a resize, expose or focus change
         shown.forget();
-        assert_eq!(shown.plan(&scaler, true, Some(&[false; 4])), Plan::Full);
+        assert_eq!(
+            shown.plan(&scaler, true, Some(&[false; 4])),
+            PresentPlan::Full
+        );
     }
 
     #[test]
     fn a_new_layout_is_never_skipped() {
         let scaler = Scaler::new(view(0.0, 0.0, 4.0, 4.0), [4, 4], [4, 4]);
-        assert_eq!(ready().plan(&scaler, false, Some(&[false; 4])), Plan::Full);
+        assert_eq!(
+            ready().plan(&scaler, false, Some(&[false; 4])),
+            PresentPlan::Full
+        );
     }
 
     #[test]
     fn filtered_frames_are_never_skipped() {
         let scaler = Scaler::new(view(1.0, 1.0, 4.0, 4.0), [4, 4], [6, 6]);
         let plan = ready().plan(&scaler, true, None);
-        assert_eq!(plan, Plan::Bands(vec![region(1, 4, 1, 4)]));
+        assert_eq!(plan, PresentPlan::Bands(vec![region(1, 4, 1, 4)]));
     }
 
     #[test]
     fn only_the_last_presented_buffer_can_be_patched() {
-        let bands = || Plan::Bands(vec![region(0, 1, 0, 1)]);
+        let bands = || PresentPlan::Bands(vec![region(0, 1, 0, 1)]);
         assert_eq!(bands().for_age(1), bands());
-        assert_eq!(bands().for_age(0), Plan::Full);
-        assert_eq!(bands().for_age(2), Plan::Full);
-        assert_eq!(Plan::Skip.for_age(0), Plan::Skip);
+        assert_eq!(bands().for_age(0), PresentPlan::Full);
+        assert_eq!(bands().for_age(2), PresentPlan::Full);
+        assert_eq!(PresentPlan::Skip.for_age(0), PresentPlan::Skip);
     }
 
     #[test]

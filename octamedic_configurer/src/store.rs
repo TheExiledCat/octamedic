@@ -14,7 +14,7 @@ const SECTION_KEYS: [(&str, &[&str]); 3] = [
 
 /// Writes the config the way the app does, and keeps the keys in the file that Config doesn't
 /// know, so a setting added by a newer OctaMEDIC isn't lost by saving here.
-pub fn save(config: &Config, path: &Path) -> io::Result<()> {
+pub fn save_config(config: &Config, path: &Path) -> io::Result<()> {
     let mut table = match toml::Value::try_from(config) {
         Ok(toml::Value::Table(table)) => table,
         _ => return config.save_to_path(path),
@@ -118,7 +118,7 @@ radius = 2.0
         config.output.mono = false;
         config.profiler = false;
         config.filters[1].enabled = true;
-        save(&config, &path).unwrap();
+        save_config(&config, &path).unwrap();
 
         let (again, error) = Config::load_from_path(&path);
         assert_eq!(error, None);
@@ -153,7 +153,7 @@ radius = 2.0
         let path = file("new");
         let mut config = Config::default();
         config.input.gain = 4.0;
-        save(&config, &path).unwrap();
+        save_config(&config, &path).unwrap();
         assert_eq!(Config::load_from_path(&path).0, config);
     }
 
@@ -162,7 +162,7 @@ radius = 2.0
         let path = file("broken");
         fs::write(&path, "not [ toml").unwrap();
         let config = Config::default();
-        save(&config, &path).unwrap();
+        save_config(&config, &path).unwrap();
         assert_eq!(Config::load_from_path(&path).0, config);
     }
 }

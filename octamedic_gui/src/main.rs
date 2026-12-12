@@ -127,7 +127,7 @@ fn run(
     errors: &[String],
 ) -> GameResult<Infallible> {
     if graphics == GraphicsBackend::Software {
-        return software::run(project, config, config_path, errors);
+        return software::run_software(project, config, config_path, errors);
     }
     let [width, height] = screen(config.video).window_size(WINDOW_SCALE);
     let mode = WindowMode {

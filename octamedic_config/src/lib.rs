@@ -32,11 +32,11 @@ fn get_config_file_path() -> io::Result<PathBuf> {
 }
 
 pub fn config_file(name: &str) -> io::Result<PathBuf> {
-    let root = get_config_directory_root().ok_or_else(|| missing("config"))?;
+    let root = get_config_directory_root().ok_or_else(|| missing_folder_error("config"))?;
     return Ok(root.join(name));
 }
 
-pub fn missing(folder: &str) -> io::Error {
+pub fn missing_folder_error(folder: &str) -> io::Error {
     return io::Error::new(
         io::ErrorKind::NotFound,
         format!("couldn't find the {folder} folder"),

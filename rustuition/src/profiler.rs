@@ -11,7 +11,7 @@ const BUCKET_NANOS: u64 = 10_000;
 const BUCKET_COUNT: usize = 10_000;
 /// Frames in the first second after a segment starts aren't counted in the statistics.
 const WARM_UP: Duration = Duration::from_secs(1);
-pub const PHASE_COUNT: usize = 5;
+pub const FRAME_PHASE_COUNT: usize = 5;
 
 #[derive(Clone)]
 pub struct Histogram {
@@ -159,7 +159,7 @@ pub fn low_fps(intervals: &Histogram, fraction: f64) -> f64 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase {
+pub enum FramePhase {
     Update,
     Paint,
     Filters,
@@ -167,28 +167,28 @@ pub enum Phase {
     Present,
 }
 
-impl Phase {
-    pub const ALL: [Phase; PHASE_COUNT] = [
-        Phase::Update,
-        Phase::Paint,
-        Phase::Filters,
-        Phase::Scale,
-        Phase::Present,
+impl FramePhase {
+    pub const ALL: [FramePhase; FRAME_PHASE_COUNT] = [
+        FramePhase::Update,
+        FramePhase::Paint,
+        FramePhase::Filters,
+        FramePhase::Scale,
+        FramePhase::Present,
     ];
 
     pub fn name(self) -> &'static str {
         return match self {
-            Phase::Update => "update",
-            Phase::Paint => "paint",
-            Phase::Filters => "filters",
-            Phase::Scale => "scale",
-            Phase::Present => "present",
+            FramePhase::Update => "update",
+            FramePhase::Paint => "paint",
+            FramePhase::Filters => "filters",
+            FramePhase::Scale => "scale",
+            FramePhase::Present => "present",
         };
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+pub enum FrameOutcome {
     Full,
     /// How many window rows were presented.
     Damaged(u32),
@@ -197,13 +197,13 @@ pub enum Outcome {
 
 /// One frame as the runner measured it. Phases a runner doesn't have stay zero.
 #[derive(Clone, Copy, Debug)]
-pub struct Frame {
+pub struct FrameTimings {
     /// From the previous frame's start to this one's.
     pub interval: Duration,
     pub work: Duration,
-    /// Indexed by `Phase as usize`.
-    pub phases: [Duration; PHASE_COUNT],
-    pub outcome: Outcome,
+    /// Indexed by `FramePhase as usize`.
+    pub phases: [Duration; FRAME_PHASE_COUNT],
+    pub outcome: FrameOutcome,
     /// The work took longer than the frame period.
     pub late: bool,
 }
@@ -234,10 +234,10 @@ impl SegmentKey {
 
 /// Everything measured for the whole session or one segment.
 #[derive(Clone)]
-pub struct Stats {
+pub struct SegmentStats {
     pub interval: Histogram,
     pub work: Histogram,
-    pub phases: [Histogram; PHASE_COUNT],
+    pub phases: [Histogram; FRAME_PHASE_COUNT],
     pub full: u64,
     pub damaged: u64,
     pub damaged_rows: u64,
@@ -245,7 +245,7 @@ pub struct Stats {
     pub late: u64,
 }
 
-impl Stats {
+impl SegmentStats {
     fn new() -> Self {
         return Self {
             interval: Histogram::new(),
@@ -259,19 +259,19 @@ impl Stats {
         };
     }
 
-    fn record(&mut self, frame: &Frame) {
+    fn record(&mut self, frame: &FrameTimings) {
         self.interval.record(frame.interval);
         self.work.record(frame.work);
         for (histogram, &time) in self.phases.iter_mut().zip(&frame.phases) {
             histogram.record(time);
         }
         match frame.outcome {
-            Outcome::Full => self.full += 1,
-            Outcome::Damaged(rows) => {
+            FrameOutcome::Full => self.full += 1,
+            FrameOutcome::Damaged(rows) => {
                 self.damaged += 1;
                 self.damaged_rows += rows as u64;
             }
-            Outcome::Skipped => self.skipped += 1,
+            FrameOutcome::Skipped => self.skipped += 1,
         }
         if frame.late {
             self.late += 1;
@@ -288,7 +288,7 @@ struct Segment {
     key: SegmentKey,
     /// Only there once the warm-up is over, so that sizes passed through while dragging a window
     /// edge don't each cost a set of histograms.
-    stats: Option<Stats>,
+    stats: Option<SegmentStats>,
     /// All frame intervals, warm-up included.
     elapsed: Duration,
     warm_up_frames: u64,
@@ -308,7 +308,7 @@ impl Segment {
 }
 
 pub struct Profiler {
-    total: Stats,
+    total: SegmentStats,
     total_elapsed: Duration,
     total_warm_up: u64,
     segments: Vec<Segment>,
@@ -318,7 +318,7 @@ pub struct Profiler {
 impl Profiler {
     pub fn new(key: SegmentKey) -> Self {
         return Self {
-            total: Stats::new(),
+            total: SegmentStats::new(),
             total_elapsed: Duration::ZERO,
             total_warm_up: 0,
             segments: vec![Segment::new(key)],
@@ -343,7 +343,7 @@ impl Profiler {
     }
 
     /// Allocates the segment's histograms on the first frame after its warm-up, and not otherwise.
-    pub fn record(&mut self, frame: &Frame) {
+    pub fn record(&mut self, frame: &FrameTimings) {
         let segment = &mut self.segments[self.current];
         segment.elapsed += frame.interval;
         self.total_elapsed += frame.interval;
@@ -353,18 +353,21 @@ impl Profiler {
             self.total_warm_up += 1;
             return;
         }
-        segment.stats.get_or_insert_with(Stats::new).record(frame);
+        segment
+            .stats
+            .get_or_insert_with(SegmentStats::new)
+            .record(frame);
         self.total.record(frame);
     }
 
     #[cfg(test)]
-    fn total(&self) -> &Stats {
+    fn total(&self) -> &SegmentStats {
         return &self.total;
     }
 
     /// The segments that got past their warm-up, in the order they were first used.
     #[cfg(test)]
-    fn reported(&self) -> Vec<(&SegmentKey, &Stats)> {
+    fn reported(&self) -> Vec<(&SegmentKey, &SegmentStats)> {
         return self
             .segments
             .iter()
@@ -480,7 +483,7 @@ fn timing_line(histogram: &Histogram) -> String {
     );
 }
 
-fn write_section(text: &mut String, title: &str, stats: &Stats, warm_up: u64) {
+fn write_section(text: &mut String, title: &str, stats: &SegmentStats, warm_up: u64) {
     let _ = writeln!(text, "== {title} ==");
     let frames = stats.frames();
     let mut counts = format!(
@@ -526,13 +529,13 @@ fn write_section(text: &mut String, title: &str, stats: &Stats, warm_up: u64) {
     );
     let _ = writeln!(
         text,
-        "Frame interval: median {}, 99% {}, 99.9% {}",
+        "FrameTimings interval: median {}, 99% {}, 99.9% {}",
         ms(percentile(intervals, 0.5)).trim_start(),
         ms(percentile(intervals, 0.99)).trim_start(),
         ms(percentile(intervals, 0.999)).trim_start()
     );
     let _ = writeln!(text, "Work time:      {}", timing_line(&stats.work));
-    for phase in Phase::ALL {
+    for phase in FramePhase::ALL {
         let _ = writeln!(
             text,
             "  {:<13} {}",
@@ -657,8 +660,8 @@ mod tests {
         };
     }
 
-    fn frame(interval: Duration, outcome: Outcome) -> Frame {
-        return Frame {
+    fn frame(interval: Duration, outcome: FrameOutcome) -> FrameTimings {
+        return FrameTimings {
             interval,
             work: millis(4),
             phases: [
@@ -676,7 +679,7 @@ mod tests {
     // enough 20 ms frames to get through the warm-up of one segment
     fn warm_up(profiler: &mut Profiler) {
         for _ in 0..50 {
-            profiler.record(&frame(millis(20), Outcome::Full));
+            profiler.record(&frame(millis(20), FrameOutcome::Full));
         }
     }
 
@@ -686,7 +689,7 @@ mod tests {
         warm_up(&mut profiler);
         assert_eq!(profiler.total_warm_up, 50);
         assert_eq!(profiler.total().frames(), 0);
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         assert_eq!(profiler.total().frames(), 1);
         assert_eq!(profiler.total().interval.count(), 1);
         assert_eq!(profiler.total_elapsed, millis(1020));
@@ -696,15 +699,15 @@ mod tests {
     fn size_change_starts_a_segment_and_going_back_continues_it() {
         let mut profiler = Profiler::new(key(1920, false));
         warm_up(&mut profiler);
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         profiler.set_segment(key(1280, false));
         warm_up(&mut profiler);
-        profiler.record(&frame(millis(20), Outcome::Full));
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         profiler.set_segment(key(1280, false));
         profiler.set_segment(key(1920, false));
         warm_up(&mut profiler);
-        profiler.record(&frame(millis(20), Outcome::Skipped));
+        profiler.record(&frame(millis(20), FrameOutcome::Skipped));
         let segments = profiler.reported();
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].0.window.0, 1920);
@@ -725,11 +728,11 @@ mod tests {
     fn sizes_passed_through_while_dragging_allocate_nothing() {
         let mut profiler = Profiler::new(key(1920, false));
         warm_up(&mut profiler);
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         for width in 1000..1100 {
             profiler.set_segment(key(width, false));
             for _ in 0..3 {
-                profiler.record(&frame(millis(20), Outcome::Full));
+                profiler.record(&frame(millis(20), FrameOutcome::Full));
             }
         }
         assert_eq!(profiler.segments.len(), 101);
@@ -753,17 +756,17 @@ mod tests {
     fn a_segment_seen_again_adds_to_what_it_has() {
         let mut profiler = Profiler::new(key(1920, false));
         warm_up(&mut profiler);
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         profiler.set_segment(key(1280, false));
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         profiler.set_segment(key(1920, false));
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         assert_eq!(profiler.reported().len(), 1);
         assert_eq!(profiler.reported()[0].1.frames(), 1);
         for _ in 0..49 {
-            profiler.record(&frame(millis(20), Outcome::Full));
+            profiler.record(&frame(millis(20), FrameOutcome::Full));
         }
-        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.record(&frame(millis(20), FrameOutcome::Full));
         assert_eq!(profiler.reported()[0].1.frames(), 2);
         assert_eq!(profiler.segments[0].warm_up_frames, 100);
     }
@@ -772,9 +775,9 @@ mod tests {
     fn counts_outcomes_and_late_frames() {
         let mut profiler = Profiler::new(key(1920, false));
         warm_up(&mut profiler);
-        profiler.record(&frame(millis(20), Outcome::Damaged(100)));
-        profiler.record(&frame(millis(20), Outcome::Damaged(300)));
-        let mut late = frame(millis(30), Outcome::Skipped);
+        profiler.record(&frame(millis(20), FrameOutcome::Damaged(100)));
+        profiler.record(&frame(millis(20), FrameOutcome::Damaged(300)));
+        let mut late = frame(millis(30), FrameOutcome::Skipped);
         late.late = true;
         profiler.record(&late);
         let total = profiler.total();
@@ -788,10 +791,10 @@ mod tests {
         let mut profiler = Profiler::new(key(1920, false));
         warm_up(&mut profiler);
         for _ in 0..98 {
-            profiler.record(&frame(millis(20), Outcome::Full));
+            profiler.record(&frame(millis(20), FrameOutcome::Full));
         }
-        profiler.record(&frame(millis(20), Outcome::Damaged(240)));
-        let mut slow = frame(millis(40), Outcome::Skipped);
+        profiler.record(&frame(millis(20), FrameOutcome::Damaged(240)));
+        let mut slow = frame(millis(40), FrameOutcome::Skipped);
         slow.work = millis(30);
         slow.late = true;
         profiler.record(&slow);
@@ -806,7 +809,7 @@ mod tests {
 Frames:         100 (presented 98, damaged 1, average 240 rows, skipped 1, warm-up 50)
 Late frames:    1 (1.00%)
 FPS:            average 49.5, 1% low 25.0, 0.1% low 25.0, highest 50.0, lowest 25.0
-Frame interval: median 20.00 ms, 99% 20.00 ms, 99.9% 40.00 ms
+FrameTimings interval: median 20.00 ms, 99% 20.00 ms, 99.9% 40.00 ms
 Work time:      average   4.26 ms, median   4.00 ms, 99%   4.00 ms, max  30.00 ms
   update        average   0.20 ms, median   0.20 ms, 99%   0.20 ms, max   0.20 ms
   paint         average   2.00 ms, median   2.00 ms, 99%   2.00 ms, max   2.00 ms
@@ -852,11 +855,11 @@ Percentiles are accurate to 10 µs. Present is CPU time only, GPU time isn't inc
         for index in 0..FRAMES {
             let wobble = micros((index % 97) as u64 * 20);
             let outcome = match index % 3 {
-                0 => Outcome::Full,
-                1 => Outcome::Damaged(index % 1080),
-                _ => Outcome::Skipped,
+                0 => FrameOutcome::Full,
+                1 => FrameOutcome::Damaged(index % 1080),
+                _ => FrameOutcome::Skipped,
             };
-            profiler.record(&std::hint::black_box(Frame {
+            profiler.record(&std::hint::black_box(FrameTimings {
                 interval: millis(16) + wobble,
                 work: millis(3) + wobble,
                 phases: [

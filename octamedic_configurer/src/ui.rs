@@ -7,7 +7,8 @@ use ratatui::{
 };
 
 use crate::app::{
-    App, Ask, Confirm, Hits, Item, Line, Mode, NumberEdit, Picker, Target, Tone, keep_visible,
+    App, ConfirmDialog, HitAreas, HitTarget, InputMode, ListItem, ListLine, NumberEdit, Picker,
+    Question, StatusTone, keep_visible,
 };
 
 const LABEL_WIDTH: usize = 22;
@@ -25,8 +26,8 @@ fn grey() -> Style {
     return Style::new().fg(Color::DarkGray);
 }
 
-pub fn draw(frame: &mut Frame, app: &mut App) -> Hits {
-    let mut hits = Hits::new();
+pub fn draw(frame: &mut Frame, app: &mut App) -> HitAreas {
+    let mut hits = HitAreas::new();
     let area = frame.area();
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         let text = format!("Please make this window at least {MIN_WIDTH} by {MIN_HEIGHT}.");
@@ -73,7 +74,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) -> Hits {
     draw_list(frame, app, list, &mut hits);
 
     let (text, style) = match &app.status {
-        Some(status) if status.tone == Tone::Good => {
+        Some(status) if status.tone == StatusTone::Good => {
             (status.text.clone(), Style::new().fg(Color::Green))
         }
         Some(status) => (status.text.clone(), Style::new().fg(Color::Red)),
@@ -86,23 +87,23 @@ pub fn draw(frame: &mut Frame, app: &mut App) -> Hits {
         help,
     );
     let hint = match &app.mode {
-        Mode::Browse => " Arrows move | Enter change | S save | R start | O folder | Q quit",
-        Mode::Pick(_) => " Up/Down choose | Enter pick | Esc cancel",
-        Mode::Number(_) => " Type a number | Up/Down change by 1 | Enter ok | Esc cancel",
-        Mode::Confirm(_) => " Left/Right choose | Enter ok | Esc cancel",
+        InputMode::Browse => " Arrows move | Enter change | S save | R start | O folder | Q quit",
+        InputMode::Pick(_) => " Up/Down choose | Enter pick | Esc cancel",
+        InputMode::Number(_) => " Type a number | Up/Down change by 1 | Enter ok | Esc cancel",
+        InputMode::Confirm(_) => " Left/Right choose | Enter ok | Esc cancel",
     };
     frame.render_widget(Paragraph::new(hint).style(grey()), keys);
 
     match app.mode.clone() {
-        Mode::Browse => {}
-        Mode::Pick(picker) => draw_picker(frame, &picker, inner, &mut hits),
-        Mode::Number(edit) => draw_number(frame, &edit, inner),
-        Mode::Confirm(confirm) => draw_confirm(frame, app, &confirm, inner, &mut hits),
+        InputMode::Browse => {}
+        InputMode::Pick(picker) => draw_picker(frame, &picker, inner, &mut hits),
+        InputMode::Number(edit) => draw_number(frame, &edit, inner),
+        InputMode::Confirm(confirm) => draw_confirm(frame, app, &confirm, inner, &mut hits),
     }
     return hits;
 }
 
-fn draw_buttons(frame: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
+fn draw_buttons(frame: &mut Frame, app: &App, area: Rect, hits: &mut HitAreas) {
     let start_label = if app.can_start() {
         START_LABEL.to_owned()
     } else {
@@ -111,8 +112,8 @@ fn draw_buttons(frame: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let selected = app.selected_item();
     let mut x = area.x + 1;
     let buttons = [
-        (Item::Start, 0, start_label, app.can_start()),
-        (Item::OpenFolder, 1, FOLDER_LABEL.to_owned(), true),
+        (ListItem::Start, 0, start_label, app.can_start()),
+        (ListItem::OpenFolder, 1, FOLDER_LABEL.to_owned(), true),
     ];
     for (item, index, label, usable) in buttons {
         let width = label.len() as u16;
@@ -126,20 +127,20 @@ fn draw_buttons(frame: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
             style = style.patch(selected_style());
         }
         frame.render_widget(Paragraph::new(label).style(style), rect);
-        hits.push((rect, Target::Item(index)));
+        hits.push((rect, HitTarget::Item(index)));
         x += width + 2;
     }
 }
 
-fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut Hits) {
+fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut HitAreas) {
     let lines = app.lines();
     let height = area.height as usize;
     let selected_line = lines
         .iter()
-        .position(|line| *line == Line::Row(app.selected));
+        .position(|line| *line == ListLine::Row(app.selected));
     if let Some(mut at) = selected_line {
         // the heading stays with its first row when scrolling up
-        if at > 0 && matches!(lines[at - 1], Line::Heading(_)) {
+        if at > 0 && matches!(lines[at - 1], ListLine::Heading(_)) {
             at -= 1;
         }
         app.scroll = keep_visible(app.scroll, at, height);
@@ -149,15 +150,15 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut Hits) {
     for (row, line) in lines.iter().skip(app.scroll).take(height).enumerate() {
         let rect = Rect::new(area.x, area.y + row as u16, area.width, 1);
         match *line {
-            Line::Heading(name) => {
+            ListLine::Heading(name) => {
                 let style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
                 frame.render_widget(Paragraph::new(format!(" {name}")).style(style), rect);
             }
-            Line::NoFilters => {
+            ListLine::NoFilters => {
                 frame.render_widget(Paragraph::new("   None set up yet.").style(grey()), rect);
             }
-            Line::Row(index) => {
-                let Item::Setting(setting) = app.items()[index] else {
+            ListLine::Row(index) => {
+                let ListItem::Setting(setting) = app.items()[index] else {
                     continue;
                 };
                 let label = format!("   {:<w$}", app.label_text(setting), w = LABEL_WIDTH);
@@ -172,13 +173,13 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut Hits) {
                 };
                 let text = Text::from(vec![Span::raw(label), Span::raw(value)]);
                 frame.render_widget(Paragraph::new(text).style(style), rect);
-                hits.push((rect, Target::Item(index)));
+                hits.push((rect, HitTarget::Item(index)));
             }
         }
     }
 }
 
-fn draw_picker(frame: &mut Frame, picker: &Picker, inner: Rect, hits: &mut Hits) {
+fn draw_picker(frame: &mut Frame, picker: &Picker, inner: Rect, hits: &mut HitAreas) {
     let longest = picker
         .choices
         .iter()
@@ -213,7 +214,7 @@ fn draw_picker(frame: &mut Frame, picker: &Picker, inner: Rect, hits: &mut Hits)
         };
         let text = truncate(&format!(" {}", choice.label), body.width as usize);
         frame.render_widget(Paragraph::new(text).style(style), rect);
-        hits.push((rect, Target::Choice(index)));
+        hits.push((rect, HitTarget::Choice(index)));
     }
 }
 
@@ -230,15 +231,21 @@ fn draw_number(frame: &mut Frame, edit: &NumberEdit, inner: Rect) {
         .number_range()
         .map(|(low, high)| format!("From {low} to {high}."));
     let lines = vec![
-        Text::from(format!(" Value: {}_", edit.text)),
+        Text::from(format!(" SettingValue: {}_", edit.text)),
         Text::styled(format!(" {}", limits.unwrap_or_default()), grey()),
     ];
     frame.render_widget(Paragraph::new(lines), body);
 }
 
-fn draw_confirm(frame: &mut Frame, app: &App, confirm: &Confirm, inner: Rect, hits: &mut Hits) {
+fn draw_confirm(
+    frame: &mut Frame,
+    app: &App,
+    confirm: &ConfirmDialog,
+    inner: Rect,
+    hits: &mut HitAreas,
+) {
     let error = match confirm.ask {
-        Ask::UseDefaults => app.load_error_text(),
+        Question::UseDefaults => app.load_error_text(),
         _ => None,
     };
     let height = if error.is_some() { 11 } else { 6 };
@@ -273,7 +280,7 @@ fn draw_confirm(frame: &mut Frame, app: &App, confirm: &Confirm, inner: Rect, hi
             Style::new()
         };
         frame.render_widget(Paragraph::new(label).style(style), rect);
-        hits.push((rect, Target::Button(index)));
+        hits.push((rect, HitTarget::Button(index)));
         x += rect.width + 2;
     }
 }
@@ -305,9 +312,9 @@ mod tests {
     use super::*;
     use crate::app::tests::app_with;
 
-    fn render(app: &mut App, width: u16, height: u16) -> (String, Hits) {
+    fn render(app: &mut App, width: u16, height: u16) -> (String, HitAreas) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        let mut hits = Hits::new();
+        let mut hits = HitAreas::new();
         terminal.draw(|frame| hits = draw(frame, app)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -352,8 +359,8 @@ mod tests {
         ] {
             assert!(text.contains(wanted), "missing {wanted:?} in\n{text}");
         }
-        assert!(hits.iter().any(|(_, target)| *target == Target::Item(0)));
-        assert!(hits.iter().any(|(_, target)| *target == Target::Item(1)));
+        assert!(hits.iter().any(|(_, target)| *target == HitTarget::Item(0)));
+        assert!(hits.iter().any(|(_, target)| *target == HitTarget::Item(1)));
     }
 
     #[test]
@@ -364,7 +371,10 @@ mod tests {
         assert!(text.contains("filter2"), "{text}");
         assert!(!text.contains("Video standard"), "{text}");
         let last = app.items().len() - 1;
-        assert!(hits.iter().any(|(_, target)| *target == Target::Item(last)));
+        assert!(
+            hits.iter()
+                .any(|(_, target)| *target == HitTarget::Item(last))
+        );
     }
 
     fn press_end(app: &mut App) {
@@ -387,7 +397,7 @@ mod tests {
         app.activate();
         let (text, hits) = render(&mut app, 80, 24);
         assert!(text.contains("Speakers"), "{text}");
-        assert!(hits.iter().any(|(_, t)| matches!(t, Target::Choice(_))));
+        assert!(hits.iter().any(|(_, t)| matches!(t, HitTarget::Choice(_))));
 
         let (mut app, _) = app_with(Config::default(), None, true);
         app.selected = 6;
@@ -405,7 +415,7 @@ mod tests {
         );
         assert_eq!(
             hits.iter()
-                .filter(|(_, t)| matches!(t, Target::Button(_)))
+                .filter(|(_, t)| matches!(t, HitTarget::Button(_)))
                 .count(),
             3
         );
@@ -420,8 +430,8 @@ mod tests {
         };
         let (mut app, _) = app_with(Config::default(), None, true);
         app.load_error = loaded.error;
-        app.mode = crate::app::Mode::Confirm(crate::app::Confirm {
-            ask: Ask::UseDefaults,
+        app.mode = crate::app::InputMode::Confirm(crate::app::ConfirmDialog {
+            ask: Question::UseDefaults,
             selected: 0,
         });
         let (text, _) = render(&mut app, 80, 24);

@@ -13,7 +13,9 @@ use std::{
 };
 
 use mmd::mmd::{conversion::FromModule, error::MmdError, parser::OctamedMMDParser};
-use octamedic_config::{FOLDER_ROOT_NAME, config_file, get_config_directory_root, missing};
+use octamedic_config::{
+    FOLDER_ROOT_NAME, config_file, get_config_directory_root, missing_folder_error,
+};
 use octamedic_core::data::project::OctamedicProject;
 pub use shortcuts::{Shortcut, get_shortcuts};
 
@@ -22,8 +24,10 @@ const SHORTCUTS_FILE_NAME: &str = "shortcuts.toml";
 pub const KEYBINDS_FILE_NAME: &str = "keybinds.toml";
 
 pub fn initialize() -> io::Result<()> {
-    fs::create_dir_all(get_config_directory_root().ok_or_else(|| missing("config"))?)?;
-    fs::create_dir_all(get_projects_directory_root().ok_or_else(|| missing("music"))?)?;
+    fs::create_dir_all(get_config_directory_root().ok_or_else(|| missing_folder_error("config"))?)?;
+    fs::create_dir_all(
+        get_projects_directory_root().ok_or_else(|| missing_folder_error("music"))?,
+    )?;
     return Ok(());
 }
 

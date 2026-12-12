@@ -16,12 +16,12 @@ use ggez::{
 };
 use octamedic_config::Config;
 use octamedic_core::data::project::OctamedicProject;
-use rustuition::profiler::{Outcome, Phase};
+use rustuition::profiler::{FrameOutcome, FramePhase};
 
 use crate::{
     WINDOW_SCALE,
     app::{
-        app::{App, Host, next_frame_time},
+        app::{App, WindowHost, next_frame_time},
         icon, screen,
     },
     crash_log,
@@ -35,10 +35,10 @@ use crate::{
 
 mod plan;
 
-use plan::{Plan, Region, Scaler, Shown, changed_rows};
+use plan::{DamageRegion, PresentPlan, PresentedFrame, Scaler, changed_rows};
 
 /// What the window's events turn into, which is `App`'s methods.
-pub trait Input {
+pub trait WindowEvents {
     fn key_down(&mut self, key: Option<KeyCode>, repeat: bool);
     fn key_up(&mut self, key: Option<KeyCode>);
     fn text(&mut self, character: char);
@@ -51,7 +51,7 @@ pub trait Input {
     fn close_requested(&mut self) -> bool;
 }
 
-impl Input for App {
+impl WindowEvents for App {
     fn key_down(&mut self, key: Option<KeyCode>, repeat: bool) {
         App::key_down(self, key, repeat);
     }
@@ -95,7 +95,7 @@ impl Input for App {
 
 /// Whether the event loop goes on.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Flow {
+pub enum LoopFlow {
     Continue,
     Quit,
 }
@@ -103,7 +103,7 @@ pub enum Flow {
 /// Does what ggez's event loop does with winit's window events, so the app can't tell which
 /// runner it's in.
 #[derive(Default)]
-pub struct Translator {
+pub struct EventTranslator {
     // ggez works out repeats from the scancodes: the same one pressed again with no release of
     // any key in between
     last_scancode: Option<u32>,
@@ -112,13 +112,13 @@ pub struct Translator {
     cursor: [f32; 2],
 }
 
-impl Translator {
+impl EventTranslator {
     pub fn handle(
         &mut self,
-        input: &mut impl Input,
+        input: &mut impl WindowEvents,
         event: &WindowEvent,
         scale_factor: f64,
-    ) -> Flow {
+    ) -> LoopFlow {
         match *event {
             WindowEvent::Resized(size) => input.resized(size_array(size)),
             WindowEvent::ScaleFactorChanged {
@@ -126,7 +126,7 @@ impl Translator {
             } => input.resized(size_array(**new_inner_size)),
             WindowEvent::CloseRequested => {
                 if input.close_requested() {
-                    return Flow::Quit;
+                    return LoopFlow::Quit;
                 }
             }
             WindowEvent::Focused(false) => input.focus_lost(),
@@ -193,7 +193,7 @@ impl Translator {
             }
             _ => {}
         }
-        return Flow::Continue;
+        return LoopFlow::Continue;
     }
 }
 
@@ -217,7 +217,7 @@ struct Shell {
     quit_requested: bool,
 }
 
-impl Host for Shell {
+impl WindowHost for Shell {
     fn window(&self) -> &Window {
         return &self.window;
     }
@@ -245,11 +245,11 @@ struct SoftwareRunner {
     _context: softbuffer::Context,
     shell: Shell,
     app: App,
-    translator: Translator,
+    translator: EventTranslator,
     scaler: Option<Scaler>,
     // what the surface was last made
     surface_size: [u32; 2],
-    shown: Shown,
+    shown: PresentedFrame,
     // the OS asks for redraws too (an uncovered window), and those come as the same event
     redraw_asked: bool,
     pacer: Pacer,
@@ -280,7 +280,7 @@ impl SoftwareRunner {
     }
 
     /// What happened to the frame, or none when there was nowhere to put it.
-    fn draw(&mut self) -> Option<Outcome> {
+    fn draw(&mut self) -> Option<FrameOutcome> {
         let [width, height] = self.surface_size;
         if width == 0 || height == 0 {
             self.shown.forget();
@@ -289,17 +289,17 @@ impl SoftwareRunner {
         self.app.paint_frame();
         let (scaler, plan) = self.plan_frame([width as usize, height as usize]);
         let outcome = match plan {
-            Plan::Skip => Some(Outcome::Skipped),
+            PresentPlan::Skip => Some(FrameOutcome::Skipped),
             plan => self.present(&scaler, plan),
         };
         self.scaler = Some(scaler);
         if outcome.is_some() {
-            self.app.lap(Phase::Present);
+            self.app.lap(FramePhase::Present);
         }
         return outcome;
     }
 
-    fn plan_frame(&mut self, window: [usize; 2]) -> (Scaler, Plan) {
+    fn plan_frame(&mut self, window: [usize; 2]) -> (Scaler, PresentPlan) {
         let frame = self.app.frame();
         let source = [frame.width() as usize, frame.height() as usize];
         let viewport = self.app.viewport();
@@ -314,7 +314,7 @@ impl SoftwareRunner {
         return (scaler, plan);
     }
 
-    fn present(&mut self, scaler: &Scaler, plan: Plan) -> Option<Outcome> {
+    fn present(&mut self, scaler: &Scaler, plan: PresentPlan) -> Option<FrameOutcome> {
         let buffer = self.surface.buffer_mut();
         let mut buffer = match buffer {
             Ok(buffer) => buffer,
@@ -326,17 +326,17 @@ impl SoftwareRunner {
         let plan = plan.for_age(buffer.age());
         let pixels = self.app.frame().pixels();
         let (outcome, damage) = match &plan {
-            Plan::Bands(regions) => {
+            PresentPlan::Bands(regions) => {
                 scaler.draw_regions(pixels, &mut buffer, regions);
-                let damage: Option<Vec<_>> = regions.iter().map(Region::damage).collect();
-                (Outcome::Damaged(plan.rows()), damage)
+                let damage: Option<Vec<_>> = regions.iter().map(DamageRegion::damage).collect();
+                (FrameOutcome::Damaged(plan.rows()), damage)
             }
             _ => {
                 scaler.draw(pixels, &mut buffer);
-                (Outcome::Full, None)
+                (FrameOutcome::Full, None)
             }
         };
-        self.app.lap(Phase::Scale);
+        self.app.lap(FramePhase::Scale);
         let shown = match damage {
             Some(damage) => buffer.present_with_damage(&damage),
             None => buffer.present(),
@@ -353,7 +353,7 @@ impl SoftwareRunner {
         match event {
             Event::WindowEvent { event, .. } => {
                 let scale_factor = self.shell.window.scale_factor();
-                if self.translator.handle(&mut self.app, &event, scale_factor) == Flow::Quit {
+                if self.translator.handle(&mut self.app, &event, scale_factor) == LoopFlow::Quit {
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
@@ -390,12 +390,12 @@ impl SoftwareRunner {
     }
 }
 
-fn present_failed(shown: &mut Shown, what: &str, error: impl std::fmt::Display) {
+fn present_failed(shown: &mut PresentedFrame, what: &str, error: impl std::fmt::Display) {
     shown.forget();
     crash_log::note(format!("Couldn't {what}: {error}"));
 }
 
-pub fn run(
+pub fn run_software(
     project: OctamedicProject,
     config: Config,
     config_path: Option<PathBuf>,
@@ -449,10 +449,10 @@ pub fn run(
             quit_requested: false,
         },
         app,
-        translator: Translator::default(),
+        translator: EventTranslator::default(),
         scaler: None,
         surface_size: [0, 0],
-        shown: Shown::default(),
+        shown: PresentedFrame::default(),
         redraw_asked: false,
         pacer: Pacer { next: now },
     };
@@ -486,7 +486,7 @@ mod tests {
     #[derive(Default)]
     struct Recorder(Vec<String>);
 
-    impl Input for Recorder {
+    impl WindowEvents for Recorder {
         fn key_down(&mut self, key: Option<KeyCode>, repeat: bool) {
             self.0.push(format!("down {key:?} {repeat}"));
         }
@@ -553,7 +553,7 @@ mod tests {
     }
 
     fn run_events(events: &[WindowEvent]) -> Vec<String> {
-        let mut translator = Translator::default();
+        let mut translator = EventTranslator::default();
         let mut recorder = Recorder::default();
         for event in events {
             translator.handle(&mut recorder, event, 2.0);
@@ -706,7 +706,7 @@ mod tests {
     #[test]
     fn closing_quits_only_when_the_app_says_so() {
         struct Quits;
-        impl Input for Quits {
+        impl WindowEvents for Quits {
             fn key_down(&mut self, _: Option<KeyCode>, _: bool) {}
             fn key_up(&mut self, _: Option<KeyCode>) {}
             fn text(&mut self, _: char) {}
@@ -720,14 +720,14 @@ mod tests {
                 return true;
             }
         }
-        let mut translator = Translator::default();
+        let mut translator = EventTranslator::default();
         assert_eq!(
             translator.handle(&mut Quits, &WindowEvent::CloseRequested, 1.0),
-            Flow::Quit
+            LoopFlow::Quit
         );
         assert_eq!(
             translator.handle(&mut Recorder::default(), &WindowEvent::CloseRequested, 1.0),
-            Flow::Continue
+            LoopFlow::Continue
         );
     }
 }

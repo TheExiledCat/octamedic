@@ -62,7 +62,7 @@ Implement `KeyActions` (`keymap`, `perform`, `describe`) on the gadget and call
 
 ## Runners
 
-`App` (`app/app.rs`) knows nothing about ggez. It talks to its window through the `Host` trait, and
+`App` (`app/app.rs`) knows nothing about ggez. It talks to its window through the `WindowHost` trait, and
 a runner owns the window and the event loop: `ggez_runner.rs` draws on the graphics card, and
 `software.rs` draws with softbuffer. `main.rs` picks one from `graphics` in `config.toml` or
 `OCTAMEDIC_GRAPHICS` (`"software"` for the second). The runner turns its window's keys and
@@ -74,7 +74,7 @@ the runner shows `App::frame`. The app keeps two framebuffers and swaps them, so
 stays around to compare with (`App::previous_frame`, only when both were painted unfiltered at
 the same size). The software runner uses that to skip a frame that came out the same as the last
 and to write and present only the bands of rows that changed (`present_with_damage`). The planning
-is in `software/plan.rs` (`Scaler`, `Plan`, `Shown`). A resize, an expose, a lost focus or a failed
+is in `software/plan.rs` (`Scaler`, `PresentPlan`, `PresentedFrame`). A resize, an expose, a lost focus or a failed
 present makes the next frame a full one, and so does a buffer that isn't the last one shown. With
 the filters on, the viewport is presented whole. Frames are paced to the video standard's rate by
 the runner, since vsync is off. The window title is the target rate, set when the standard changes,

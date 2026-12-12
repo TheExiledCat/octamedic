@@ -7,17 +7,20 @@ use std::{
 use octamedic_core::amiga::clock::VideoStandard;
 use rustuition::{
     painter::Painter,
-    profiler::{Frame, Outcome, PHASE_COUNT, Phase, Profiler, ReportHeader, SegmentKey, Stopwatch},
+    profiler::{
+        FRAME_PHASE_COUNT, FrameOutcome, FramePhase, FrameTimings, Profiler, ReportHeader,
+        SegmentKey, Stopwatch,
+    },
     rect::Rect,
 };
 
-use crate::app::profile_overlay::{Info, Overlay, RollingWindow};
+use crate::app::profile_overlay::{OverlayInfo, ProfileOverlay, RecentFrames};
 
-pub const FILE_NAME: &str = "profile.txt";
+pub const PROFILE_FILE_NAME: &str = "profile.txt";
 
 /// What splits the profile into segments.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Conditions {
+pub struct ProfilerConditions {
     /// Physical pixels.
     pub window: (u32, u32),
     pub video: VideoStandard,
@@ -31,23 +34,23 @@ pub struct Profiling {
     profiler: Profiler,
     renderer: String,
     session_start: Instant,
-    conditions: Conditions,
+    conditions: ProfilerConditions,
     frame_start: Instant,
     // the start of the last frame that ended, so a frame that was begun twice or never ended
     // doesn't leave a short interval behind
     previous_start: Option<Instant>,
     frame_open: bool,
     interval: Duration,
-    phases: [Duration; PHASE_COUNT],
+    phases: [Duration; FRAME_PHASE_COUNT],
     stopwatch: Stopwatch,
-    outcome: Outcome,
+    outcome: FrameOutcome,
     // allocated up front but only filled while the overlay is shown
-    window: RollingWindow,
-    overlay: Overlay,
+    window: RecentFrames,
+    overlay: ProfileOverlay,
 }
 
 impl Profiling {
-    pub fn new(renderer: &str, conditions: Conditions) -> Self {
+    pub fn new(renderer: &str, conditions: ProfilerConditions) -> Self {
         let now = Instant::now();
         return Self {
             profiler: Profiler::new(segment_key(renderer, conditions)),
@@ -58,16 +61,16 @@ impl Profiling {
             previous_start: None,
             frame_open: false,
             interval: Duration::ZERO,
-            phases: [Duration::ZERO; PHASE_COUNT],
+            phases: [Duration::ZERO; FRAME_PHASE_COUNT],
             stopwatch: Stopwatch::start(),
-            outcome: Outcome::Full,
-            window: RollingWindow::new(),
-            overlay: Overlay::default(),
+            outcome: FrameOutcome::Full,
+            window: RecentFrames::new(),
+            overlay: ProfileOverlay::default(),
         };
     }
 
     /// A frame that's still open from before is dropped.
-    pub fn begin_frame(&mut self, conditions: Conditions) {
+    pub fn begin_frame(&mut self, conditions: ProfilerConditions) {
         if conditions != self.conditions {
             if conditions.overlay && !self.conditions.overlay {
                 self.window.clear();
@@ -84,24 +87,24 @@ impl Profiling {
         self.frame_start = now;
         self.frame_open = true;
         if conditions.overlay {
-            let info = Info {
+            let info = OverlayInfo {
                 renderer: &self.renderer,
                 window: conditions.window,
                 target_fps: conditions.video.clock().frame_rate,
             };
             self.overlay.refresh(now, &info, &mut self.window);
         }
-        self.phases = [Duration::ZERO; PHASE_COUNT];
+        self.phases = [Duration::ZERO; FRAME_PHASE_COUNT];
         self.stopwatch = Stopwatch::start();
-        self.outcome = Outcome::Full;
+        self.outcome = FrameOutcome::Full;
     }
 
-    pub fn set_outcome(&mut self, outcome: Outcome) {
+    pub fn set_outcome(&mut self, outcome: FrameOutcome) {
         self.outcome = outcome;
     }
 
     /// Adds the time since the last lap, or the start of the frame, to `phase`.
-    pub fn lap(&mut self, phase: Phase) {
+    pub fn lap(&mut self, phase: FramePhase) {
         self.phases[phase as usize] += self.stopwatch.lap();
     }
 
@@ -111,7 +114,7 @@ impl Profiling {
         }
         self.frame_open = false;
         self.previous_start = Some(self.frame_start);
-        let frame = Frame {
+        let frame = FrameTimings {
             interval: self.interval,
             work: now.saturating_duration_since(self.frame_start),
             phases: self.phases,
@@ -141,7 +144,7 @@ impl Profiling {
     }
 }
 
-fn segment_key(renderer: &str, conditions: Conditions) -> SegmentKey {
+fn segment_key(renderer: &str, conditions: ProfilerConditions) -> SegmentKey {
     return SegmentKey {
         window: conditions.window,
         video: conditions.video.to_string(),
@@ -152,11 +155,11 @@ fn segment_key(renderer: &str, conditions: Conditions) -> SegmentKey {
 }
 
 // through a temporary file, so a crash halfway never leaves a broken profile.txt
-pub fn write(folder: &Path, text: &str) -> io::Result<()> {
+pub fn write_report(folder: &Path, text: &str) -> io::Result<()> {
     fs::create_dir_all(folder)?;
-    let temporary = folder.join(format!("{FILE_NAME}.tmp"));
+    let temporary = folder.join(format!("{PROFILE_FILE_NAME}.tmp"));
     fs::write(&temporary, text)?;
-    return fs::rename(&temporary, folder.join(FILE_NAME));
+    return fs::rename(&temporary, folder.join(PROFILE_FILE_NAME));
 }
 
 // UTC, since there's no time zone database here and the label says so
@@ -206,10 +209,10 @@ mod tests {
     #[test]
     fn the_report_is_written_whole_and_the_temporary_file_is_gone() {
         let folder = folder("write");
-        write(&folder, "first").unwrap();
-        write(&folder, "second").unwrap();
+        write_report(&folder, "first").unwrap();
+        write_report(&folder, "second").unwrap();
         assert_eq!(
-            fs::read_to_string(folder.join(FILE_NAME)).unwrap(),
+            fs::read_to_string(folder.join(PROFILE_FILE_NAME)).unwrap(),
             "second"
         );
         assert!(!folder.join("profile.txt.tmp").exists());
@@ -222,7 +225,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         let file = folder.join("in-the-way");
         fs::write(&file, "").unwrap();
-        assert!(write(&file.join("inside"), "text").is_err());
+        assert!(write_report(&file.join("inside"), "text").is_err());
         let _ = fs::remove_dir_all(&folder);
     }
 
@@ -236,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_frame_begun_twice_is_one_frame_with_the_full_interval() {
-        let conditions = Conditions {
+        let conditions = ProfilerConditions {
             window: (1280, 1024),
             video: VideoStandard::Pal,
             filters: 0,
@@ -247,9 +250,9 @@ mod tests {
         profiling.end_frame(Instant::now(), false);
         std::thread::sleep(Duration::from_millis(30));
         profiling.begin_frame(conditions);
-        profiling.lap(Phase::Update);
+        profiling.lap(FramePhase::Update);
         profiling.begin_frame(conditions);
-        assert_eq!(profiling.phases, [Duration::ZERO; PHASE_COUNT]);
+        assert_eq!(profiling.phases, [Duration::ZERO; FRAME_PHASE_COUNT]);
         assert!(profiling.interval >= Duration::from_millis(30));
         profiling.end_frame(Instant::now(), false);
         profiling.end_frame(Instant::now(), false);
@@ -258,7 +261,7 @@ mod tests {
 
     #[test]
     fn segments_still_in_warm_up_are_left_out_of_the_report() {
-        let conditions = Conditions {
+        let conditions = ProfilerConditions {
             window: (1280, 1024),
             video: VideoStandard::Pal,
             filters: 0,
@@ -266,9 +269,9 @@ mod tests {
         };
         let mut profiling = Profiling::new("software", conditions);
         profiling.begin_frame(conditions);
-        profiling.lap(Phase::Update);
+        profiling.lap(FramePhase::Update);
         profiling.end_frame(Instant::now(), false);
-        let wider = Conditions {
+        let wider = ProfilerConditions {
             window: (1920, 1080),
             ..conditions
         };

@@ -6,11 +6,11 @@ use ggez::{
     winit::window::Window,
 };
 use octamedic_core::amiga::clock::VideoStandard;
-use rustuition::{profiler::Phase, rect::Point, screen::Viewport, target::BatchedCanvas};
+use rustuition::{profiler::FramePhase, rect::Point, screen::Viewport, target::BatchedCanvas};
 
 use crate::{
     app::{
-        app::{App, CURSOR, CURSOR_SCALE, Host},
+        app::{App, CURSOR, CURSOR_SCALE, WindowHost},
         screen,
     },
     framework::{event::from_winit_button, keys},
@@ -75,7 +75,7 @@ impl GgezRunner {
             .dest([x as f32, y as f32])
             .scale(CURSOR_SCALE);
         canvas.draw(&self.cursor, cursor);
-        self.app.lap(Phase::Paint);
+        self.app.lap(FramePhase::Paint);
         canvas.finish(ctx)?;
         return Ok(self.screen.clone());
     }
@@ -103,7 +103,7 @@ impl EventHandler for GgezRunner {
                 .scale([w / picture.width() as f32, h / picture.height() as f32]),
         );
         frame.finish(ctx)?;
-        self.app.lap(Phase::Present);
+        self.app.lap(FramePhase::Present);
         self.app.wait_for_next_frame();
         return Ok(());
     }
@@ -180,7 +180,7 @@ impl EventHandler for GgezRunner {
     }
 }
 
-impl Host for Context {
+impl WindowHost for Context {
     fn window(&self) -> &Window {
         return self.gfx.window();
     }

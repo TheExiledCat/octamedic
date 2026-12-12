@@ -14,7 +14,7 @@ use octamedic_util::primitives::Flip;
 use rustuition::{
     gadget::Gadget,
     painter::Painter,
-    profiler::{Outcome, Phase},
+    profiler::{FrameOutcome, FramePhase},
     rect::{Point, Rect},
     screen::{ScaleMode, Viewport},
     target::{Framebuffer, RenderTarget, Rgba},
@@ -26,7 +26,7 @@ use crate::{
     app::{
         keypad,
         main_view::MainView,
-        profiling::{self, Conditions, Profiling},
+        profiling::{self, ProfilerConditions, Profiling},
         prompt, screen,
         state::AppState,
         window_shape::WindowShape,
@@ -50,7 +50,7 @@ pub const CURSOR_SCALE: [f32; 2] = [2.0, 1.0];
 const MAX_FILTER_SCALE: i32 = 2;
 
 /// What the app needs from the window and event loop it runs in.
-pub trait Host {
+pub trait WindowHost {
     fn window(&self) -> &Window;
     /// The inside of the window, in physical pixels.
     fn drawable_size(&self) -> [f32; 2];
@@ -184,9 +184,9 @@ impl App {
         std::thread::sleep(self.next_frame.saturating_duration_since(now));
     }
 
-    fn conditions(&self) -> Conditions {
+    fn conditions(&self) -> ProfilerConditions {
         let [width, height] = self.drawable_size;
-        return Conditions {
+        return ProfilerConditions {
             window: (width as u32, height as u32),
             video: self.video,
             filters: self.state.screen_filters.active_kinds(),
@@ -200,11 +200,11 @@ impl App {
         }
     }
 
-    pub fn lap(&mut self, phase: Phase) {
+    pub fn lap(&mut self, phase: FramePhase) {
         self.profile(|profiling| profiling.lap(phase));
     }
 
-    pub fn set_outcome(&mut self, outcome: Outcome) {
+    pub fn set_outcome(&mut self, outcome: FrameOutcome) {
         self.profile(|profiling| profiling.set_outcome(outcome));
     }
 
@@ -222,7 +222,7 @@ impl App {
             crash_log::note("Couldn't save profile.txt: no settings folder".to_owned());
             return;
         };
-        if let Err(error) = profiling::write(&folder, &profiling.report()) {
+        if let Err(error) = profiling::write_report(&folder, &profiling.report()) {
             crash_log::note(format!("Couldn't save profile.txt: {error}"));
         }
     }
@@ -310,7 +310,7 @@ impl App {
         let mut frame = self.buffers.next_buffer(area, filters_on);
         self.paint(&mut frame);
         self.cursor_pixels.paint(&mut frame, self.pointer);
-        self.lap(Phase::Paint);
+        self.lap(FramePhase::Paint);
         if !filters_on {
             self.buffers.keep(frame);
             return;
@@ -324,7 +324,7 @@ impl App {
         let finer = shown.map(|scale| (scale.floor() as i32).clamp(1, MAX_FILTER_SCALE));
         self.buffers
             .keep_filtered(self.state.screen_filters.apply(frame, finer));
-        self.lap(Phase::Filters);
+        self.lap(FramePhase::Filters);
     }
 
     /// What [`paint_frame`](Self::paint_frame) last painted.
@@ -350,7 +350,7 @@ impl App {
     }
 
     /// Once a frame, before it's painted.
-    pub fn update(&mut self, host: &mut impl Host) {
+    pub fn update(&mut self, host: &mut impl WindowHost) {
         let conditions = self.conditions();
         self.profile(|profiling| profiling.begin_frame(conditions));
         if self.titled != Some(self.video) {
@@ -369,7 +369,7 @@ impl App {
             self.state.flush_config();
             host.request_quit();
         }
-        self.lap(Phase::Update);
+        self.lap(FramePhase::Update);
     }
 
     /// The inside of the window changed size. `drawable_size` is in physical pixels.
@@ -409,7 +409,7 @@ impl App {
         }
     }
 
-    /// The window's close button, or quitting once `Host::request_quit` was called. False keeps
+    /// The window's close button, or quitting once `WindowHost::request_quit` was called. False keeps
     /// the window open, while it asks about unsaved changes.
     pub fn close_requested(&mut self) -> bool {
         let closing = quit_now(&mut self.state);
@@ -526,7 +526,7 @@ impl App {
     }
 }
 
-pub struct Schedule {
+pub struct FrameSchedule {
     pub at: Instant,
     /// The previous frame's time had passed already, so this one starts over from now.
     pub late: bool,
@@ -596,9 +596,9 @@ impl FrameBuffers {
     }
 }
 
-pub fn next_frame_time(previous: Instant, period: Duration, now: Instant) -> Schedule {
+pub fn next_frame_time(previous: Instant, period: Duration, now: Instant) -> FrameSchedule {
     let due = previous + period;
-    return Schedule {
+    return FrameSchedule {
         at: due.max(now),
         late: due < now,
     };

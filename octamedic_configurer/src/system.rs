@@ -6,7 +6,7 @@ pub struct SystemLauncher;
 
 impl Launcher for SystemLauncher {
     fn start(&mut self, app: &launch::AppLocation) -> io::Result<()> {
-        return launch::start(app);
+        return launch::start_app(app);
     }
 
     fn open_folder(&mut self, folder: &Path) -> io::Result<()> {
