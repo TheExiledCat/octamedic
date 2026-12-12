@@ -472,21 +472,28 @@ impl OctamedicEngine {
         self.publish_position();
     }
 
-    // the same as the row counter reaching that row by itself: nothing is released or reset,
-    // and the row's events play on the next tick
-    fn jump(&mut self, sequence_index: usize, pattern: PatternId, row: usize) {
-        if self.clock.is_none() {
-            return;
+    // the block's sequence position and line count, if playback can move there
+    fn jump_target(&self, sequence_index: usize, pattern: PatternId) -> Option<(usize, usize)> {
+        self.clock.as_ref()?;
+        let lines = self.patterns.get(pattern.0 as usize)?.lines.len();
+        if !self.in_song() {
+            return Some((0, lines));
         }
-        let Some(lines) = self.patterns.get(pattern.0 as usize).map(|p| p.lines.len()) else {
+        return (sequence_index < self.sequence.len()).then_some((sequence_index, lines));
+    }
+
+    fn in_song(&self) -> bool {
+        return matches!(self.mode, PlayMode::Song | PlayMode::SongLoop);
+    }
+
+    // like the row counter reaching that row by itself: nothing is released or reset, and the
+    // row's events play on the next tick
+    fn jump(&mut self, sequence_index: usize, pattern: PatternId, row: usize) {
+        let Some((sequence_index, lines)) = self.jump_target(sequence_index, pattern) else {
             return;
         };
-        let in_song = matches!(self.mode, PlayMode::Song | PlayMode::SongLoop);
-        if in_song && sequence_index >= self.sequence.len() {
-            return;
-        }
         self.position = Position {
-            sequence_index: if in_song { sequence_index } else { 0 },
+            sequence_index,
             pattern,
             row: row.min(lines.saturating_sub(1)),
         };
@@ -502,22 +509,15 @@ impl OctamedicEngine {
     // Row events only fire on a row's first tick, so leaving the tick counter alone is what keeps
     // the row already under way from playing again. The next advance reads the new block.
     fn switch_block(&mut self, sequence_index: usize, pattern: PatternId) {
-        if self.clock.is_none() {
-            return;
-        }
-        let Some(lines) = self.patterns.get(pattern.0 as usize).map(|p| p.lines.len()) else {
+        let Some((sequence_index, lines)) = self.jump_target(sequence_index, pattern) else {
             return;
         };
-        let in_song = matches!(self.mode, PlayMode::Song | PlayMode::SongLoop);
-        if in_song && sequence_index >= self.sequence.len() {
-            return;
-        }
         self.position = Position {
-            sequence_index: if in_song { sequence_index } else { 0 },
+            sequence_index,
             pattern,
             row: self.position.row.min(lines.saturating_sub(1)),
         };
-        if in_song {
+        if self.in_song() {
             self.queued_sequence_index = None;
         }
         self.publish_position();
@@ -2073,7 +2073,6 @@ mod tests {
                 }
             })
             .unwrap();
-        // first tick of row 0 only
         run(&mut engine, 1);
         run(&mut engine, 100);
         sent.try_iter().for_each(drop);
@@ -2099,11 +2098,9 @@ mod tests {
         assert_eq!((status.pattern(), status.row()), (1, 0));
         assert_eq!(engine.clock.as_ref().map(|clock| clock.tick), tick);
         assert!((engine.frames_until_tick - owed).abs() < 2.0);
-        // rest of row 0
         run(&mut engine, 100);
         assert_eq!(status.row(), 0);
         assert!(sent.try_iter().next().is_none());
-        // the next advance plays row 1 of the new block
         run(&mut engine, 100);
         assert_eq!((status.pattern(), status.row()), (1, 1));
         assert_eq!(
