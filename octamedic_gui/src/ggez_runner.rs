@@ -52,7 +52,8 @@ impl GgezRunner {
 
     fn render_screen(&mut self, ctx: &mut Context) -> GameResult<Image> {
         if self.app.filters_on() {
-            let frame = self.app.paint_frame();
+            self.app.paint_frame();
+            let frame = self.app.frame();
             return Ok(Image::from_pixels(
                 ctx,
                 &frame.to_rgba(),

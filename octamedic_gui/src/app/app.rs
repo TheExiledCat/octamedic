@@ -73,6 +73,13 @@ pub struct App {
     drawable_size: [f32; 2],
     // painted into the screen in memory when it's filtered
     cursor_pixels: CursorPixels,
+    // the screen is painted into one and the other still holds the frame before
+    frames: [Framebuffer; 2],
+    painting: usize,
+    // the last frame's buffer is only worth comparing against if it was painted the same way
+    previous_usable: bool,
+    // the frame after the filters, which can be bigger than the screen
+    filtered: Option<Framebuffer>,
     scale_mode: ScaleMode,
     viewport: Viewport,
     window_shape: WindowShape,
@@ -133,6 +140,10 @@ impl App {
             profiling: None,
             drawable_size,
             cursor_pixels: CursorPixels::decode(CURSOR)?,
+            frames: [Framebuffer::new(0, 0), Framebuffer::new(0, 0)],
+            painting: 0,
+            previous_usable: false,
+            filtered: None,
             // fills the window at any size, not just whole steps
             scale_mode: ScaleMode::Fit,
             viewport: Viewport::default(),
@@ -295,13 +306,33 @@ impl App {
         self.dispatch(event(self.pointer));
     }
 
-    /// The finished screen with the pointer, through the filters when they're on.
-    pub fn paint_frame(&mut self) -> Framebuffer {
+    /// Paints the screen with the pointer, then through the filters when they're on. Get it with
+    /// [`frame`](Self::frame).
+    pub fn paint_frame(&mut self) {
         let area = screen(self.video).rect();
-        let mut frame = Framebuffer::new(area.w, area.h);
+        let was_filtered = self.filtered.take().is_some();
+        let mut frame = if self.filters_on() {
+            // the filters take the frame and can hand back a bigger one, so it isn't reused
+            Framebuffer::new(area.w, area.h)
+        } else {
+            self.painting = 1 - self.painting;
+            std::mem::replace(&mut self.frames[self.painting], Framebuffer::new(0, 0))
+        };
+        let reused = frame.width() == area.w && frame.height() == area.h;
+        if reused {
+            frame.set_clip(frame.bounds());
+            frame.clear(Rgba::rgb(0, 0, 0));
+        } else {
+            frame = Framebuffer::new(area.w, area.h);
+        }
         self.paint(&mut frame);
         self.cursor_pixels.paint(&mut frame, self.pointer);
         self.lap(Phase::Paint);
+        if !self.filters_on() {
+            self.previous_usable = !was_filtered && self.frames[1 - self.painting].bounds() == area;
+            self.frames[self.painting] = frame;
+            return;
+        }
         // curvature gets the pixels enlarged as far as the window shows, so it doesn't drop whole
         // rows and columns
         let shown = [
@@ -309,12 +340,26 @@ impl App {
             self.viewport.h / area.h as f32,
         ];
         let finer = shown.map(|scale| (scale.floor() as i32).clamp(1, MAX_FILTER_SCALE));
-        if !self.filters_on() {
-            return frame;
-        }
-        let filtered = self.state.screen_filters.apply(frame, finer);
+        self.filtered = Some(self.state.screen_filters.apply(frame, finer));
+        self.previous_usable = false;
         self.lap(Phase::Filters);
-        return filtered;
+    }
+
+    /// What [`paint_frame`](Self::paint_frame) last painted.
+    pub fn frame(&self) -> &Framebuffer {
+        return match &self.filtered {
+            Some(filtered) => filtered,
+            None => &self.frames[self.painting],
+        };
+    }
+
+    /// The frame before [`frame`](Self::frame), to compare against without a copy. `None` unless
+    /// both were painted unfiltered at the same size.
+    pub fn previous_frame(&self) -> Option<&Framebuffer> {
+        if !self.previous_usable {
+            return None;
+        }
+        return Some(&self.frames[1 - self.painting]);
     }
 
     /// The screens and dialogs, without the pointer.
@@ -651,6 +696,7 @@ mod tests {
             chord::HeldChord,
             mode::{HeaderMode, MainMode},
             prompt::Prompt,
+            screen_filters::FilterKind,
             state::SamplingMode,
         },
         framework::keymap::AMIGA,
@@ -1025,9 +1071,69 @@ mod tests {
     fn the_frame_is_the_screen_with_the_pointer() {
         let mut app = app();
         let (_, on_screen) = bar_and_screen(&app);
-        let before = app.paint_frame();
+        app.paint_frame();
+        let before = app.frame().clone();
         assert_eq!([before.width(), before.height()], [640, 256]);
         app.mouse_moved(on_screen[0], on_screen[1] + 100.0);
-        assert!(app.paint_frame() != before);
+        app.paint_frame();
+        assert!(*app.frame() != before);
+    }
+
+    fn painted_fresh(app: &mut App) -> Framebuffer {
+        let area = screen(app.video).rect();
+        let mut fresh = Framebuffer::new(area.w, area.h);
+        app.paint(&mut fresh);
+        app.cursor_pixels.paint(&mut fresh, app.pointer);
+        return fresh;
+    }
+
+    #[test]
+    fn swapped_buffers_paint_the_same_as_fresh_ones() {
+        let mut app = app();
+        let (_, on_screen) = bar_and_screen(&app);
+        for step in 0..4 {
+            app.mouse_moved(
+                on_screen[0] + step as f32 * 30.0,
+                on_screen[1] + step as f32 * 20.0,
+            );
+            let expected = painted_fresh(&mut app);
+            app.paint_frame();
+            assert!(*app.frame() == expected);
+        }
+        assert!(app.previous_frame().is_some());
+        let last = app.frame().clone();
+        app.mouse_moved(on_screen[0], on_screen[1]);
+        app.paint_frame();
+        assert!(app.previous_frame() == Some(&last));
+
+        app.state.set_video(VideoStandard::Ntsc);
+        app.follow_video([1280.0, 1536.0]);
+        for _ in 0..3 {
+            let expected = painted_fresh(&mut app);
+            app.paint_frame();
+            assert!(*app.frame() == expected);
+        }
+        app.state.set_video(VideoStandard::Pal);
+        app.follow_video([1280.0, 1536.0]);
+        app.paint_frame();
+        let expected = painted_fresh(&mut app);
+        assert!(*app.frame() == expected);
+    }
+
+    #[test]
+    fn filtered_frames_are_the_same_as_fresh_ones() {
+        let mut app = app();
+        app.paint_frame();
+        app.paint_frame();
+        app.state.screen_filters.add(FilterKind::Scanlines);
+        assert!(app.filters_on());
+        let finer = [1, 1];
+        for _ in 0..3 {
+            let fresh = painted_fresh(&mut app);
+            let expected = app.state.screen_filters.apply(fresh, finer);
+            app.paint_frame();
+            assert!(app.previous_frame().is_none());
+            assert!(*app.frame() == expected);
+        }
     }
 }

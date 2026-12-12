@@ -356,7 +356,8 @@ impl SoftwareRunner {
         if width == 0 || height == 0 {
             return;
         }
-        let frame = self.app.paint_frame();
+        self.app.paint_frame();
+        let frame = self.app.frame();
         let window = [width as usize, height as usize];
         let source = [frame.width() as usize, frame.height() as usize];
         let viewport = self.app.viewport();

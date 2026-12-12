@@ -146,9 +146,16 @@ impl RenderTarget for Framebuffer {
         if rect.w == 0 {
             return;
         }
+        if color.a == 0 {
+            return;
+        }
         for y in rect.y..rect.bottom() {
             let row = (y * self.width) as usize;
             let pixels = &mut self.pixels[row + rect.x as usize..row + rect.right() as usize];
+            if color.a == u8::MAX {
+                pixels.fill([color.r, color.g, color.b]);
+                continue;
+            }
             for pixel in pixels {
                 *pixel = blend(*pixel, color);
             }
@@ -309,5 +316,36 @@ mod tests {
         };
         buffer.fill(buffer.bounds(), half_white);
         assert_eq!(buffer.pixel(0, 0), Some([128, 128, 227]));
+    }
+
+    #[test]
+    fn opaque_and_transparent_fills_match_blending() {
+        let under = [10, 99, 200];
+        for (alpha, expected) in [(255, [1, 2, 3]), (0, under)] {
+            let mut buffer = Framebuffer::new(3, 2);
+            buffer.clear(Rgba::rgb(under[0], under[1], under[2]));
+            let color = Rgba {
+                a: alpha,
+                ..Rgba::rgb(1, 2, 3)
+            };
+            buffer.fill(Rect::new(1, 0, 2, 2), color);
+            assert_eq!(buffer.pixel(0, 1), Some(under));
+            for (x, y) in [(1, 0), (2, 1)] {
+                assert_eq!(buffer.pixel(x, y), Some(blend(under, color)));
+                assert_eq!(buffer.pixel(x, y), Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_fill_stays_inside_the_clip() {
+        let mut buffer = Framebuffer::new(4, 4);
+        assert!(buffer.set_clip(Rect::new(1, 1, 2, 2)));
+        buffer.fill(buffer.bounds(), Rgba::rgb(9, 9, 9));
+        assert_eq!(buffer.pixel(0, 1), Some([0, 0, 0]));
+        assert_eq!(buffer.pixel(1, 1), Some([9, 9, 9]));
+        assert_eq!(buffer.pixel(2, 2), Some([9, 9, 9]));
+        assert_eq!(buffer.pixel(3, 2), Some([0, 0, 0]));
+        assert_eq!(buffer.pixel(2, 3), Some([0, 0, 0]));
     }
 }
