@@ -199,6 +199,7 @@ impl App {
             window: (width as u32, height as u32),
             video: self.video,
             filters: self.state.screen_filters.active_kinds(),
+            overlay: self.state.profiler_overlay_shown(),
         };
     }
 
@@ -375,6 +376,9 @@ impl App {
         let mut painter = Painter::new(target, &self.state.palette);
         self.main.render(&self.state, area, &mut painter);
         self.dialogs.render(&self.state, area, &mut painter);
+        if let Some(profiling) = &self.profiling {
+            profiling.render_overlay(area, &mut painter);
+        }
     }
 
     /// Once a frame, before it's painted.

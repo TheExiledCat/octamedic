@@ -120,6 +120,7 @@ A few keys that aren't in the original:
 |---|---|
 | Ctrl+F11 | Screen filters |
 | Ctrl+F12 | Switch between PAL and NTSC |
+| Ctrl+Shift+F10 | Live frame timing box, when `profiler` is on |
 | Ctrl+Z, Ctrl+Y | Undo and redo in the block editor |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut and paste in text fields, through the system clipboard |
 | Ctrl+` | The debug console, with any startup errors and the MIDI messages that come and go |

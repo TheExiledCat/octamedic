@@ -64,6 +64,16 @@ impl Histogram {
         self.max = self.max.max(nanos);
     }
 
+    /// Empties it, keeping the memory.
+    pub fn clear(&mut self) {
+        self.buckets.fill(0);
+        self.count = 0;
+        self.sum = 0;
+        self.overflow_sum = 0;
+        self.min = u64::MAX;
+        self.max = 0;
+    }
+
     pub fn count(&self) -> u64 {
         return self.count;
     }

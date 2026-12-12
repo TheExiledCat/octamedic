@@ -159,7 +159,8 @@ The crash log says which backend was asked for and which graphics card and drive
 `true` (the default) or `false`. Records how smoothly OctaMEDIC runs (frame rate, how long each frame
 takes, late frames) and saves it to `profile.txt` in the same folder when you quit. It uses almost
 no processor time. With `false` nothing is measured and `profile.txt` isn't written, and one left
-from an earlier session stays as it was. It takes effect the next time OctaMEDIC starts.
+from an earlier session stays as it was. It takes effect the next time OctaMEDIC starts. Ctrl+Shift+F10 shows the live numbers in a box on
+the screen, and says so in the notification bar if this is `false`.
 
 ### `[input]`
 

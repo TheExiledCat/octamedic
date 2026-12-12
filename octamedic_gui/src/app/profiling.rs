@@ -5,9 +5,13 @@ use std::{
 };
 
 use octamedic_core::amiga::clock::VideoStandard;
-use rustuition::profiler::{
-    Frame, Outcome, PHASE_COUNT, Phase, Profiler, ReportHeader, SegmentKey, Stopwatch,
+use rustuition::{
+    painter::Painter,
+    profiler::{Frame, Outcome, PHASE_COUNT, Phase, Profiler, ReportHeader, SegmentKey, Stopwatch},
+    rect::Rect,
 };
+
+use crate::app::profile_overlay::{Info, Overlay, RollingWindow};
 
 pub const FILE_NAME: &str = "profile.txt";
 
@@ -19,6 +23,8 @@ pub struct Conditions {
     pub video: VideoStandard,
     /// A bit for each kind of screen filter that's switched on.
     pub filters: u32,
+    /// The live overlay is shown, which costs paint time of its own.
+    pub overlay: bool,
 }
 
 /// The profiler with the clock reading a frame needs. `App` only has one when the setting is on, so
@@ -34,6 +40,9 @@ pub struct Profiling {
     phases: [Duration; PHASE_COUNT],
     stopwatch: Stopwatch,
     outcome: Outcome,
+    // allocated up front but only filled while the overlay is shown
+    window: RollingWindow,
+    overlay: Overlay,
 }
 
 impl Profiling {
@@ -50,11 +59,17 @@ impl Profiling {
             phases: [Duration::ZERO; PHASE_COUNT],
             stopwatch: Stopwatch::start(),
             outcome: Outcome::Full,
+            window: RollingWindow::new(),
+            overlay: Overlay::default(),
         };
     }
 
     pub fn begin_frame(&mut self, conditions: Conditions) {
         if conditions != self.conditions {
+            if conditions.overlay && !self.conditions.overlay {
+                self.window.clear();
+                self.overlay.reset();
+            }
             self.conditions = conditions;
             self.profiler
                 .set_segment(segment_key(&self.renderer, conditions));
@@ -65,6 +80,14 @@ impl Profiling {
             .map_or(Duration::ZERO, |previous| now.duration_since(previous));
         self.previous_start = Some(now);
         self.frame_start = now;
+        if conditions.overlay {
+            let info = Info {
+                renderer: &self.renderer,
+                window: conditions.window,
+                target_fps: conditions.video.clock().frame_rate,
+            };
+            self.overlay.refresh(now, &info, &mut self.window);
+        }
         self.phases = [Duration::ZERO; PHASE_COUNT];
         self.stopwatch = Stopwatch::start();
         self.outcome = Outcome::Full;
@@ -80,13 +103,24 @@ impl Profiling {
     }
 
     pub fn end_frame(&mut self, now: Instant, late: bool) {
-        self.profiler.record(&Frame {
+        let frame = Frame {
             interval: self.interval,
             work: now.saturating_duration_since(self.frame_start),
             phases: self.phases,
             outcome: self.outcome,
             late,
-        });
+        };
+        if self.conditions.overlay {
+            self.window.push(&frame);
+        }
+        self.profiler.record(&frame);
+    }
+
+    /// Does nothing unless the overlay is shown.
+    pub fn render_overlay(&self, area: Rect, painter: &mut Painter) {
+        if self.conditions.overlay {
+            self.overlay.render(area, painter);
+        }
     }
 
     pub fn report(&self) -> String {
@@ -106,7 +140,7 @@ fn segment_key(renderer: &str, conditions: Conditions) -> SegmentKey {
         video: conditions.video.to_string(),
         renderer: renderer.to_owned(),
         filters: crate::app::screen_filters::filter_names(conditions.filters),
-        overlay: false,
+        overlay: conditions.overlay,
     };
 }
 
@@ -199,6 +233,7 @@ mod tests {
             window: (1280, 1024),
             video: VideoStandard::Pal,
             filters: 0,
+            overlay: false,
         };
         let mut profiling = Profiling::new("software", conditions);
         profiling.begin_frame(conditions);

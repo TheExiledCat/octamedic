@@ -248,6 +248,8 @@ pub struct AppState {
     pub meters: Meters,
     pub browser: Browser,
     pub screen_filters: ScreenFilters,
+    // not saved, it starts hidden every launch
+    profiler_overlay: bool,
     // opened since the dialog stack last looked
     pending_dialogs: Vec<Dialog>,
     // right click: the title bar shows and the meters and scrolling stop
@@ -382,6 +384,7 @@ impl AppState {
             meters: Meters::default(),
             browser: Browser::new(),
             screen_filters: ScreenFilters::from_config(&config.filters),
+            profiler_overlay: false,
             pending_dialogs: Vec::new(),
             displays_off: false,
             mouse_mods: KeyMods::NONE,
@@ -669,6 +672,19 @@ impl AppState {
 
     pub fn open_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
+    }
+
+    pub fn profiler_overlay_shown(&self) -> bool {
+        return self.profiler_overlay;
+    }
+
+    /// With the profiler off in the settings there's nothing to show, and it isn't started here.
+    pub fn toggle_profiler_overlay(&mut self) {
+        if !self.config.profiler {
+            self.notify("The profiler is off in settings");
+            return;
+        }
+        self.profiler_overlay = !self.profiler_overlay;
     }
 
     pub fn notify(&mut self, notification: impl Into<String>) {

@@ -73,6 +73,7 @@ pub enum MainAction {
     Quit,
     ToggleVideo,
     ScreenFilters,
+    ToggleProfiler,
     Play(PlayStart),
     ToggleFilter,
     Panel(ModeBinding),
@@ -105,6 +106,12 @@ impl MainView {
                 Key::ctrl(KeyCode::F11),
                 MainAction::ScreenFilters,
                 "Filters",
+            )
+            // Ctrl+F10 is the RANGE panel's
+            .bind(
+                Key::new(KeyCode::F10, KeyMods::CTRL | KeyMods::SHIFT),
+                MainAction::ToggleProfiler,
+                "Profiler",
             )
             .bind(
                 Key::amiga(KeyCode::P),
@@ -312,6 +319,7 @@ impl KeyActions for MainView {
             MainAction::Quit => state.confirm_if_unsaved(AppState::request_exit),
             MainAction::ToggleVideo => state.set_video(state.video().other()),
             MainAction::ScreenFilters => open_filters_dialog(state),
+            MainAction::ToggleProfiler => state.toggle_profiler_overlay(),
             MainAction::Play(start) => state.start(start),
             MainAction::ToggleFilter => state.set_filter(!state.song().flags.filter_on),
             MainAction::Panel(panel) => panel.apply(state),
@@ -323,6 +331,7 @@ impl KeyActions for MainView {
             MainAction::Quit => "Quit OctaMEDIC",
             MainAction::ToggleVideo => "Switch between PAL and NTSC",
             MainAction::ScreenFilters => "Scanlines and other screen filters",
+            MainAction::ToggleProfiler => "Show or hide the live frame timing numbers",
             MainAction::Play(PlayStart::Song) => "Play the song from the start",
             MainAction::Play(PlayStart::ContinueSong) => "Continue playing the song",
             MainAction::Play(PlayStart::Block) => "Play the block from the start",
@@ -432,6 +441,38 @@ mod tests {
         let mut saved = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
         assert!(view.handle_event(&mut saved, &ctrl_q));
         assert!(saved.exit_requested);
+    }
+
+    fn press_profiler_key(state: &mut AppState) {
+        let event = Event::Key {
+            key: KeyCode::F10,
+            mods: KeyMods::CTRL | KeyMods::SHIFT,
+            repeat: false,
+        };
+        assert!(MainView::new().handle_event(state, &event));
+    }
+
+    #[test]
+    fn the_profiler_key_says_so_when_the_setting_is_off() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        state.config_mut().profiler = false;
+        press_profiler_key(&mut state);
+        assert_eq!(
+            state.notification.as_deref(),
+            Some("The profiler is off in settings")
+        );
+        assert!(!state.profiler_overlay_shown());
+    }
+
+    #[test]
+    fn the_profiler_key_toggles_the_overlay_when_the_setting_is_on() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        state.config_mut().profiler = true;
+        press_profiler_key(&mut state);
+        assert!(state.profiler_overlay_shown());
+        assert!(state.notification.is_none());
+        press_profiler_key(&mut state);
+        assert!(!state.profiler_overlay_shown());
     }
 
     #[test]

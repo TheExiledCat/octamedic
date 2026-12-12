@@ -286,7 +286,9 @@ Send `profile.txt` from the settings folder (see
 [Where OctaMEDIC keeps its files](#where-octamedic-keeps-its-files)) with your report. OctaMEDIC
 writes it when you quit, and it describes that session, so quit normally after the slow part. It
 says how fast the screen ran and how long each frame took. If it isn't there, the profiler may be
-turned off: [CONFIG.md](CONFIG.md#profiler) says how to turn it on.
+turned off: [CONFIG.md](CONFIG.md#profiler) says how to turn it on. To watch the numbers live,
+press Ctrl+Shift+F10: a small box in the bottom right corner shows the frame rate, how long frames
+take and how many were skipped or late over the last ten seconds.
 
 ### The screen looks blurry, curved or noisy
 

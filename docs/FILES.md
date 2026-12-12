@@ -24,6 +24,10 @@ of that run in order, with a backtrace for a panic. Only the last run that had a
 to `profile.txt.tmp` first and renamed over the old one, so a crash while writing never leaves half
 a file, and it describes the last session only. A failure to write it is noted in the crash log.
 
+Ctrl+Shift+F10 (`MainAction::ToggleProfiler`) shows a live overlay, `app/profile_overlay.rs`, painted
+last in `App::paint` so both runners and the filters treat it like the rest of the screen. It's
+never saved, and while it's shown the profile keeps its frames in a segment of their own.
+
 When a crash closes the app, `alert.rs` says so with the system's own message box and offers to
 open the crash log: MessageBox on Windows, `osascript` on macOS, and zenity or kdialog on Linux
 (with neither there's no message, only the log). A panic on another thread, which doesn't close
