@@ -1455,11 +1455,13 @@ impl AppState {
         let before = self.active_pattern;
         self.select_block(index);
         if self.active_pattern != before && self.is_playing() {
+            self.cursor.line = 0;
             self.jump_playback();
         }
     }
 
-    /// Moves playback to the cursor's line in the active block, without waiting for the block to end.
+    /// Moves playback to the cursor's line in the active block, without waiting for the block to
+    /// end or cutting off the notes that are sounding.
     pub fn jump_playback(&mut self) {
         let line = self.cursor.line;
         let block = self.active_pattern;
@@ -1470,18 +1472,25 @@ impl AppState {
         } else {
             sequence.iter().position(|&id| id == block)
         };
-        let started = self.playback_start_time;
         match position {
             Some(index) if self.is_playing_song() => {
                 self.active_sequence_index = index;
                 self.queued_sequence_index = None;
                 self.engine.queue_sequence_index(None);
-                self.play_song(index, line);
+                self.send_all_to_engine();
+                self.engine.jump(index, block, line);
             }
-            // a block outside the sequence plays on its own
-            _ => self.play_pattern(block, line),
+            // a block outside the sequence can only be played on its own, which restarts
+            Some(_) | None if self.is_playing_song() => {
+                let started = self.playback_start_time;
+                self.play_pattern(block, line);
+                self.playback_start_time = started;
+            }
+            _ => {
+                self.send_all_to_engine();
+                self.engine.jump(0, block, line);
+            }
         }
-        self.playback_start_time = started;
         self.playback_jump = Some((Instant::now(), block.0 as usize, line));
     }
 
@@ -2732,10 +2741,14 @@ mod tests {
         state.cursor.line = 5;
         state.next_pattern();
         assert_eq!(state.active_pattern, PatternId(1));
-        assert!(state.playback_jump.is_some());
+        assert_eq!(state.cursor.line, 0);
+        assert_eq!(
+            state.playback_jump.map(|jump| (jump.1, jump.2)),
+            Some((1, 0))
+        );
         state.update();
         assert_eq!(state.active_pattern, PatternId(1));
-        state.engine.status().set_position(0, 1, 5);
+        state.engine.status().set_position(0, 1, 0);
         state.update();
         assert!(state.playback_jump.is_none());
         state.engine.status().set_position(0, 2, 0);

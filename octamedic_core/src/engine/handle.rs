@@ -51,6 +51,13 @@ pub enum EngineCommand {
         row: usize,
         looping: bool,
     },
+    /// Moves playback to another row without cutting off what's sounding. Does nothing
+    /// while stopped.
+    Jump {
+        sequence_index: usize,
+        pattern: PatternId,
+        row: usize,
+    },
     Stop,
     SetPattern {
         id: PatternId,
@@ -368,6 +375,14 @@ impl EngineHandle {
             sequence_start,
             row,
             looping,
+        });
+    }
+
+    pub fn jump(&self, sequence_index: usize, pattern: PatternId, row: usize) {
+        self.send(EngineCommand::Jump {
+            sequence_index,
+            pattern,
+            row,
         });
     }
 

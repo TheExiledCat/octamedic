@@ -318,6 +318,11 @@ impl OctamedicEngine {
                 row,
                 looping,
             } => self.play_song(sequence_start, row, looping),
+            EngineCommand::Jump {
+                sequence_index,
+                pattern,
+                row,
+            } => self.jump(sequence_index, pattern, row),
             EngineCommand::Stop => self.stop(),
             EngineCommand::SetPattern { id, pattern } => self.set_pattern(id, pattern),
             EngineCommand::SetSequence { sequence } => self.sequence = sequence,
@@ -460,6 +465,33 @@ impl OctamedicEngine {
         self.send_midi(&[if from_top { MIDI_START } else { MIDI_CONTINUE }]);
         self.mode = mode;
         self.status.set_play_mode(mode);
+        self.publish_position();
+    }
+
+    // the same as the row counter reaching that row by itself: nothing is released or reset,
+    // and the row's events play on the next tick
+    fn jump(&mut self, sequence_index: usize, pattern: PatternId, row: usize) {
+        if self.clock.is_none() {
+            return;
+        }
+        let Some(lines) = self.patterns.get(pattern.0 as usize).map(|p| p.lines.len()) else {
+            return;
+        };
+        let in_song = matches!(self.mode, PlayMode::Song | PlayMode::SongLoop);
+        if in_song && sequence_index >= self.sequence.len() {
+            return;
+        }
+        self.position = Position {
+            sequence_index: if in_song { sequence_index } else { 0 },
+            pattern,
+            row: row.min(lines.saturating_sub(1)),
+        };
+        if self.position.row == 0 {
+            self.queued_sequence_index = None;
+        }
+        if let Some(clock) = &mut self.clock {
+            clock.tick = 0;
+        }
         self.publish_position();
     }
 
@@ -1835,6 +1867,168 @@ mod tests {
             &[(0, InstrumentId(1), None), (1, InstrumentId(0), None)],
         );
         assert_eq!(velocities, [63, 63]);
+    }
+
+    fn jump_engine(mode_song: bool) -> (OctamedicEngine, Sender<EngineCommand>, Arc<EngineStatus>) {
+        let (mut engine, commands, status) = engine();
+        commands.send(EngineCommand::SetTempo(tempo(2))).unwrap();
+        commands
+            .send(EngineCommand::SetInstrument {
+                id: InstrumentId(1),
+                instrument: Some(instrument()),
+            })
+            .unwrap();
+        for id in 0..2 {
+            commands
+                .send(EngineCommand::SetPattern {
+                    id: PatternId(id),
+                    pattern: Arc::new(pattern(8, if id == 0 { &[(0, 13)] } else { &[] })),
+                })
+                .unwrap();
+        }
+        commands
+            .send(EngineCommand::SetSequence {
+                sequence: vec![PatternId(0), PatternId(1)],
+            })
+            .unwrap();
+        let play = if mode_song {
+            EngineCommand::PlaySong {
+                sequence_start: 0,
+                row: 0,
+                looping: true,
+            }
+        } else {
+            EngineCommand::PlayPattern {
+                pattern: PatternId(0),
+                row: 0,
+                looping: true,
+            }
+        };
+        commands.send(play).unwrap();
+        run(&mut engine, 250);
+        return (engine, commands, status);
+    }
+
+    #[test]
+    fn a_jump_keeps_held_notes_sounding() {
+        let (mut engine, commands, status) = jump_engine(false);
+        assert!(engine.voices[0].is_some());
+        for (pattern, row) in [(PatternId(0), 5), (PatternId(1), 3)] {
+            commands
+                .send(EngineCommand::Jump {
+                    sequence_index: 0,
+                    pattern,
+                    row,
+                })
+                .unwrap();
+            let out = run(&mut engine, 50);
+            assert_eq!((status.pattern(), status.row()), (pattern.0 as usize, row));
+            assert!(engine.voices[0].is_some());
+            assert!(engine.track_instruments[0].is_some());
+            assert!(out.iter().all(|&sample| sample != 0.0));
+        }
+    }
+
+    #[test]
+    fn a_jump_plays_the_new_row_on_the_next_tick() {
+        let (mut engine, commands, status) = jump_engine(false);
+        commands
+            .send(EngineCommand::Jump {
+                sequence_index: 0,
+                pattern: PatternId(0),
+                row: 0,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        assert_eq!(status.row(), 0);
+        assert_eq!(engine.clock.as_ref().map(|clock| clock.tick), Some(0));
+        run(&mut engine, 60);
+        assert_eq!(status.row(), 0);
+        assert_eq!(engine.clock.as_ref().map(|clock| clock.tick), Some(1));
+    }
+
+    #[test]
+    fn a_jump_while_stopped_does_nothing() {
+        let (mut engine, commands, status) = engine();
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(0),
+                pattern: Arc::new(pattern(4, &[])),
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::Jump {
+                sequence_index: 0,
+                pattern: PatternId(0),
+                row: 2,
+            })
+            .unwrap();
+        run(&mut engine, 10);
+        assert_eq!(status.play_mode(), PlayMode::Paused);
+        assert_eq!(status.row(), 0);
+        assert!(engine.clock.is_none());
+    }
+
+    #[test]
+    fn a_jump_past_the_end_clamps() {
+        let (mut engine, commands, status) = jump_engine(false);
+        commands
+            .send(EngineCommand::Jump {
+                sequence_index: 0,
+                pattern: PatternId(1),
+                row: 100,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        assert_eq!((status.pattern(), status.row()), (1, 7));
+    }
+
+    #[test]
+    fn a_jump_in_a_song_sets_the_sequence_index() {
+        let (mut engine, commands, status) = jump_engine(true);
+        commands
+            .send(EngineCommand::Jump {
+                sequence_index: 1,
+                pattern: PatternId(1),
+                row: 2,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        assert_eq!(
+            (status.sequence_index(), status.pattern(), status.row()),
+            (1, 1, 2)
+        );
+        assert_eq!(status.play_mode(), PlayMode::SongLoop);
+        assert!(engine.voices[0].is_some());
+    }
+
+    #[test]
+    fn a_jump_sends_no_midi_transport() {
+        let (mut engine, commands, sent) = midi_engine(|_| {});
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(0),
+                pattern: Arc::new(pattern(4, &[])),
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::PlayPattern {
+                pattern: PatternId(0),
+                row: 0,
+                looping: true,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        sent.try_iter().for_each(drop);
+        commands
+            .send(EngineCommand::Jump {
+                sequence_index: 0,
+                pattern: PatternId(0),
+                row: 2,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        assert!(sent.try_iter().next().is_none());
     }
 
     #[test]
