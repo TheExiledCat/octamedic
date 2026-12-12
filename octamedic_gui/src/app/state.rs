@@ -49,6 +49,7 @@ use crate::{
     framework::{event::MouseButton, keys::KeyMods, widgets::Dialog},
 };
 
+const JUMP_WAIT: Duration = Duration::from_millis(250);
 const NOTIFICATION_DURATION: Duration = Duration::from_secs(2);
 
 pub const MAX_INSTRUMENT: u8 = MAX_INSTRUMENTS as u8;
@@ -275,6 +276,7 @@ pub struct AppState {
     // running on the default device because the configured device couldn't be opened
     using_fallback: bool,
     queued_sequence_index: Option<usize>,
+    playback_jump: Option<(Instant, usize, usize)>,
     started: Option<PlayStart>,
     muted_tracks: [bool; SONG_TRACKS],
     // the active instrument the engine was last told about
@@ -400,6 +402,7 @@ impl AppState {
             audio_failed: false,
             using_fallback: false,
             queued_sequence_index: None,
+            playback_jump: None,
             started: None,
             muted_tracks: [false; SONG_TRACKS],
             engine_active_instrument: None,
@@ -476,16 +479,20 @@ impl AppState {
         self.send_changes_to_engine();
         if self.is_playing() {
             let status = self.engine.status();
-            let (mode, index, block) = (
+            let (mode, index, block, row) = (
                 status.play_mode(),
                 status.sequence_index(),
                 status.pattern(),
+                status.row(),
             );
+            let waiting = self.waiting_for_jump(block, row);
             // a block plays outside the sequence
-            if matches!(mode, PlayMode::Song | PlayMode::SongLoop) {
+            if !waiting && matches!(mode, PlayMode::Song | PlayMode::SongLoop) {
                 self.follow_sequence(index);
             }
-            self.select_block(block);
+            if !waiting {
+                self.select_block(block);
+            }
         }
     }
 
@@ -1436,11 +1443,58 @@ impl AppState {
 
     // both stop at the ends, like OctaMED, rather than making a block
     pub fn next_pattern(&mut self) {
-        self.select_block(self.active_pattern.0 as usize + 1);
+        self.change_block(self.active_pattern.0 as usize + 1);
     }
 
     pub fn prev_pattern(&mut self) {
-        self.select_block((self.active_pattern.0 as usize).saturating_sub(1));
+        self.change_block((self.active_pattern.0 as usize).saturating_sub(1));
+    }
+
+    /// Picks a block as the user. While playing, playback moves there at once.
+    pub fn change_block(&mut self, index: usize) {
+        let before = self.active_pattern;
+        self.select_block(index);
+        if self.active_pattern != before && self.is_playing() {
+            self.jump_playback();
+        }
+    }
+
+    /// Moves playback to the cursor's line in the active block, without waiting for the block to end.
+    pub fn jump_playback(&mut self) {
+        let line = self.cursor.line;
+        let block = self.active_pattern;
+        let playing = self.engine.status().sequence_index();
+        let sequence = self.song().sequence();
+        let position = if sequence.get(playing) == Some(&block) {
+            Some(playing)
+        } else {
+            sequence.iter().position(|&id| id == block)
+        };
+        let started = self.playback_start_time;
+        match position {
+            Some(index) if self.is_playing_song() => {
+                self.active_sequence_index = index;
+                self.queued_sequence_index = None;
+                self.engine.queue_sequence_index(None);
+                self.play_song(index, line);
+            }
+            // a block outside the sequence plays on its own
+            _ => self.play_pattern(block, line),
+        }
+        self.playback_start_time = started;
+        self.playback_jump = Some((Instant::now(), block.0 as usize, line));
+    }
+
+    // the engine takes a moment to apply a jump, and following it meanwhile would undo it
+    pub fn waiting_for_jump(&mut self, block: usize, row: usize) -> bool {
+        let Some((at, target_block, target_row)) = self.playback_jump else {
+            return false;
+        };
+        if at.elapsed() >= JUMP_WAIT || (block, row) == (target_block, target_row) {
+            self.playback_jump = None;
+            return false;
+        }
+        return true;
     }
 
     pub fn select_block(&mut self, index: usize) {
@@ -2666,6 +2720,68 @@ mod tests {
         let mut state = state();
         assert!(!state.edit_track(0, 0, |_| {}));
         assert!(state.is_saved());
+    }
+
+    #[test]
+    fn changing_block_while_playing_jumps_and_the_follow_keeps_it() {
+        let mut state = state();
+        add_blocks(&mut state, 2);
+        state.play_pattern(PatternId(0), 0);
+        state.engine.status().set_play_mode(PlayMode::PatternLoop);
+        state.engine.status().set_position(0, 0, 5);
+        state.cursor.line = 5;
+        state.next_pattern();
+        assert_eq!(state.active_pattern, PatternId(1));
+        assert!(state.playback_jump.is_some());
+        state.update();
+        assert_eq!(state.active_pattern, PatternId(1));
+        state.engine.status().set_position(0, 1, 5);
+        state.update();
+        assert!(state.playback_jump.is_none());
+        state.engine.status().set_position(0, 2, 0);
+        state.update();
+        assert_eq!(state.active_pattern, PatternId(2));
+    }
+
+    #[test]
+    fn moving_a_row_while_playing_jumps_in_the_block() {
+        let mut state = state();
+        state.play_pattern(PatternId(0), 0);
+        state.engine.status().set_play_mode(PlayMode::PatternLoop);
+        state.cursor.line = 9;
+        state.jump_playback();
+        assert_eq!(
+            state.playback_jump.map(|jump| (jump.1, jump.2)),
+            Some((0, 9))
+        );
+        state.engine.status().set_position(0, 0, 2);
+        state.update();
+        assert_eq!(state.active_pattern, PatternId(0));
+        assert!(state.waiting_for_jump(0, 2));
+    }
+
+    #[test]
+    fn changing_block_while_stopped_doesnt_jump() {
+        let mut state = state();
+        add_blocks(&mut state, 1);
+        state.next_pattern();
+        assert_eq!(state.active_pattern, PatternId(1));
+        assert!(state.playback_jump.is_none());
+    }
+
+    #[test]
+    fn changing_block_in_a_song_goes_to_its_sequence_position() {
+        let mut state = state();
+        add_blocks(&mut state, 2);
+        state.play_song(0, 0);
+        state.engine.status().set_play_mode(PlayMode::SongLoop);
+        state
+            .song_mut()
+            .sequence_mut()
+            .splice(.., [PatternId(0), PatternId(2)]);
+        state.select_block(2);
+        state.jump_playback();
+        assert_eq!(state.active_sequence_index, 1);
     }
 
     #[test]

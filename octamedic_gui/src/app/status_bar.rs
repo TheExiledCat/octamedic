@@ -174,7 +174,7 @@ impl StatusBar {
                 block.checked_sub(*step)
             };
             if let Some(target) = target.filter(|&target| target <= last) {
-                state.select_block(target);
+                state.change_block(target);
             }
         });
 
@@ -511,12 +511,12 @@ impl KeyActions for StatusBar {
             }
             StatusBarAction::Octave(octave) => state.set_octave(octave),
             StatusBarAction::ToggleEdit => state.cursor.edit_mode.flip(),
-            StatusBarAction::FirstBlock => state.select_block(0),
-            StatusBarAction::LastBlock => state.select_block(usize::MAX),
+            StatusBarAction::FirstBlock => state.change_block(0),
+            StatusBarAction::LastBlock => state.change_block(usize::MAX),
             StatusBarAction::PreviousBlock => {
-                state.select_block((state.active_pattern.0 as usize).saturating_sub(1));
+                state.prev_pattern();
             }
-            StatusBarAction::NextBlock => state.select_block(state.active_pattern.0 as usize + 1),
+            StatusBarAction::NextBlock => state.next_pattern(),
             StatusBarAction::Sequence(action) => sequence(state, action),
         }
     }
