@@ -23,6 +23,7 @@ pub mod main_view;
 pub mod midi_devices;
 pub mod mode;
 pub mod pens;
+pub mod profiling;
 pub mod prompt;
 pub mod screen_filters;
 pub mod state;

@@ -3,7 +3,9 @@ use std::{fs, io, path::Path};
 use octamedic_config::Config;
 
 // what Config writes itself, so anything else in the file is somebody's own
-const TOP_KEYS: [&str; 6] = ["video", "graphics", "input", "output", "midi", "filters"];
+const TOP_KEYS: [&str; 7] = [
+    "video", "graphics", "profiler", "input", "output", "midi", "filters",
+];
 const SECTION_KEYS: [(&str, &[&str]); 3] = [
     ("input", &["device", "channel", "hear", "gain"]),
     ("output", &["device", "mono", "preview_gain"]),
@@ -70,6 +72,7 @@ mod tests {
     const FILE: &str = r#"
 video = "ntsc"
 graphics = "auto"
+profiler = true
 theme = "dark"
 
 [input]
@@ -113,6 +116,7 @@ radius = 2.0
         assert_eq!(error, None);
         config.graphics = octamedic_config::GraphicsBackend::Software;
         config.output.mono = false;
+        config.profiler = false;
         config.filters[1].enabled = true;
         save(&config, &path).unwrap();
 
@@ -139,6 +143,7 @@ radius = 2.0
         assert_eq!(again.filters[1].settings["radius"], 2.0);
 
         let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("profiler = false"));
         assert!(text.contains("theme = 'dark'"));
         assert!(text.contains("boost = 2"));
     }

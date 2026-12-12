@@ -14,6 +14,7 @@ use octamedic_util::primitives::Flip;
 use rustuition::{
     gadget::Gadget,
     painter::Painter,
+    profiler::Phase,
     rect::{Point, Rect},
     screen::{ScaleMode, Viewport},
     target::{Framebuffer, RenderTarget, Rgba},
@@ -23,8 +24,14 @@ use rustuition::{
 use crate::macos;
 use crate::{
     app::{
-        keypad, main_view::MainView, prompt, screen, state::AppState, window_shape::WindowShape,
+        keypad,
+        main_view::MainView,
+        profiling::{self, Conditions, Profiling},
+        prompt, screen,
+        state::AppState,
+        window_shape::WindowShape,
     },
+    crash_log,
     framework::{
         dialog_stack::DialogStack,
         event::{self, Event, Wheel},
@@ -49,7 +56,6 @@ pub trait Host {
     fn drawable_size(&self) -> [f32; 2];
     fn set_title(&mut self, title: &str);
     fn request_quit(&mut self);
-    fn fps(&self) -> f64;
 }
 
 /// The app, whichever runner it's in. Mouse positions given to it are physical window pixels.
@@ -59,6 +65,12 @@ pub struct App {
     dialogs: DialogStack,
     presses: Presses,
     video: VideoStandard,
+    // the video standard the window's title was last set for
+    titled: Option<VideoStandard>,
+    // None when the config has the profiler off
+    profiling: Option<Profiling>,
+    // physical pixels, as the window last said
+    drawable_size: [f32; 2],
     // painted into the screen in memory when it's filtered
     cursor_pixels: CursorPixels,
     scale_mode: ScaleMode,
@@ -85,19 +97,25 @@ pub struct App {
 }
 
 impl App {
-    /// `errors` are from starting up, before there was a window to show them in.
+    /// `errors` are from starting up, before there was a window to show them in. `renderer` is
+    /// what the profile says drew the screen.
     pub fn new(
         drawable_size: [f32; 2],
+        renderer: &str,
         project: OctamedicProject,
         config: Config,
         config_path: Option<PathBuf>,
         errors: Vec<String>,
     ) -> Result<Self, ImageError> {
+        let profiler = config.profiler;
         // no audio device, run silent instead of bailing
         let mut state =
             AppState::with_config(project, EngineHandle::disconnected(), config, config_path);
         let audio = state.open_audio();
         let mut app = Self::with_state(state, drawable_size)?;
+        if profiler {
+            app.profiling = Some(Profiling::new(renderer, app.conditions()));
+        }
         app.state
             .report_startup_errors(errors.into_iter().chain(audio.err()).collect());
         return Ok(app);
@@ -111,6 +129,9 @@ impl App {
             dialogs: DialogStack::default(),
             presses: Presses::default(),
             video,
+            titled: None,
+            profiling: None,
+            drawable_size,
             cursor_pixels: CursorPixels::decode(CURSOR)?,
             // fills the window at any size, not just whole steps
             scale_mode: ScaleMode::Fit,
@@ -155,11 +176,52 @@ impl App {
     pub fn wait_for_next_frame(&mut self) {
         let now = Instant::now();
         let period = Duration::from_secs(1) / self.video.clock().frame_rate;
-        self.next_frame = next_frame_time(self.next_frame, period, now);
+        let schedule = next_frame_time(self.next_frame, period, now);
+        self.next_frame = schedule.at;
+        self.end_frame(now, schedule.late);
         std::thread::sleep(self.next_frame.saturating_duration_since(now));
     }
 
+    fn conditions(&self) -> Conditions {
+        let [width, height] = self.drawable_size;
+        return Conditions {
+            window: (width as u32, height as u32),
+            video: self.video,
+            filters: self.state.screen_filters.active_kinds(),
+        };
+    }
+
+    /// Adds the time since the last lap to `phase` of the frame being profiled. Does nothing with
+    /// the profiler off.
+    pub fn lap(&mut self, phase: Phase) {
+        if let Some(profiling) = &mut self.profiling {
+            profiling.lap(phase);
+        }
+    }
+
+    /// `late` is whether the frame missed its time, from `next_frame_time`.
+    pub fn end_frame(&mut self, now: Instant, late: bool) {
+        if let Some(profiling) = &mut self.profiling {
+            profiling.end_frame(now, late);
+        }
+    }
+
+    // the one place a profile gets written, once, as the app really closes
+    fn save_profile(&mut self) {
+        let Some(profiling) = self.profiling.take() else {
+            return;
+        };
+        let Some(folder) = octamedic_config::get_config_directory_root() else {
+            crash_log::note("Couldn't save profile.txt: no settings folder".to_owned());
+            return;
+        };
+        if let Err(error) = profiling::write(&folder, &profiling.report()) {
+            crash_log::note(format!("Couldn't save profile.txt: {error}"));
+        }
+    }
+
     fn fit_viewport(&mut self, drawable_size: [f32; 2]) {
+        self.drawable_size = drawable_size;
         self.viewport = screen(self.video).viewport(drawable_size, self.scale_mode);
     }
 
@@ -239,6 +301,7 @@ impl App {
         let mut frame = Framebuffer::new(area.w, area.h);
         self.paint(&mut frame);
         self.cursor_pixels.paint(&mut frame, self.pointer);
+        self.lap(Phase::Paint);
         // curvature gets the pixels enlarged as far as the window shows, so it doesn't drop whole
         // rows and columns
         let shown = [
@@ -246,7 +309,12 @@ impl App {
             self.viewport.h / area.h as f32,
         ];
         let finer = shown.map(|scale| (scale.floor() as i32).clamp(1, MAX_FILTER_SCALE));
-        return self.state.screen_filters.apply(frame, finer);
+        if !self.filters_on() {
+            return frame;
+        }
+        let filtered = self.state.screen_filters.apply(frame, finer);
+        self.lap(Phase::Filters);
+        return filtered;
     }
 
     /// The screens and dialogs, without the pointer.
@@ -259,8 +327,16 @@ impl App {
 
     /// Once a frame, before it's painted.
     pub fn update(&mut self, host: &mut impl Host) {
-        let title = format!("OctaMEDIC ({} {:.0} Hz) ", self.video, host.fps());
-        host.set_title(&title);
+        if self.profiling.is_some() {
+            let conditions = self.conditions();
+            if let Some(profiling) = &mut self.profiling {
+                profiling.begin_frame(conditions);
+            }
+        }
+        if self.titled != Some(self.video) {
+            self.titled = Some(self.video);
+            host.set_title(&window_title(self.video));
+        }
         self.state.update();
         self.state.screen_filters.advance_frame();
         self.main.update(&mut self.state);
@@ -273,6 +349,7 @@ impl App {
             self.state.flush_config();
             host.request_quit();
         }
+        self.lap(Phase::Update);
     }
 
     /// The inside of the window changed size. `drawable_size` is in physical pixels.
@@ -315,7 +392,11 @@ impl App {
     /// The window's close button, or quitting once `Host::request_quit` was called. False keeps
     /// the window open, while it asks about unsaved changes.
     pub fn close_requested(&mut self) -> bool {
-        return quit_now(&mut self.state);
+        let closing = quit_now(&mut self.state);
+        if closing {
+            self.save_profile();
+        }
+        return closing;
     }
 
     /// The modifiers the system says are held, as winit's `ModifiersChanged` gives them.
@@ -425,8 +506,25 @@ impl App {
     }
 }
 
-pub fn next_frame_time(previous: Instant, period: Duration, now: Instant) -> Instant {
-    return (previous + period).max(now);
+/// When a frame is due.
+pub struct Schedule {
+    pub at: Instant,
+    /// The previous schedule's time had passed already, so this one starts over from now.
+    pub late: bool,
+}
+
+pub fn next_frame_time(previous: Instant, period: Duration, now: Instant) -> Schedule {
+    let due = previous + period;
+    return Schedule {
+        at: due.max(now),
+        late: due < now,
+    };
+}
+
+// the target rate, not the measured one: setting the title every frame costs a message to the
+// window system each time
+fn window_title(video: VideoStandard) -> String {
+    return format!("OctaMEDIC ({video} {} Hz)", video.clock().frame_rate);
 }
 
 // every quit ends up here: QUIT and Ctrl+Q once they've asked about unsaved changes, and the
@@ -739,6 +837,22 @@ mod tests {
             repeat: false,
         };
         assert!(prompt::handle_event(state, &event));
+    }
+
+    #[test]
+    fn the_title_shows_the_target_rate() {
+        assert_eq!(window_title(VideoStandard::Pal), "OctaMEDIC (PAL 50 Hz)");
+        assert_eq!(window_title(VideoStandard::Ntsc), "OctaMEDIC (NTSC 60 Hz)");
+    }
+
+    #[test]
+    fn a_frame_is_late_when_its_time_had_passed() {
+        let start = Instant::now();
+        let period = Duration::from_millis(20);
+        let on_time = next_frame_time(start, period, start + period);
+        assert_eq!((on_time.at, on_time.late), (start + period, false));
+        let late = next_frame_time(start, period, start + period * 3);
+        assert_eq!((late.at, late.late), (start + period * 3, true));
     }
 
     #[test]

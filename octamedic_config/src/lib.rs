@@ -95,6 +95,9 @@ pub struct Config {
     // before the tables, toml can't write a plain value after one
     #[serde(default)]
     pub graphics: GraphicsBackend,
+    /// Records frame timing and saves it to `profile.txt` when the app closes.
+    #[serde(default = "switched_on")]
+    pub profiler: bool,
     #[serde(default)]
     pub input: InputConfig,
     #[serde(default)]
@@ -338,6 +341,7 @@ impl Default for Config {
         return Self {
             video: DEFAULT_VIDEO,
             graphics: GraphicsBackend::Auto,
+            profiler: true,
             input: InputConfig::default(),
             output: OutputConfig::default(),
             midi: MidiConfig::default(),
@@ -434,6 +438,7 @@ mod tests {
         let config = Config {
             video: VideoStandard::Ntsc,
             graphics: GraphicsBackend::Dx12,
+            profiler: false,
             input: InputConfig {
                 device: Some("Microphone".to_owned()),
                 channel: SampleChannel::Left,
@@ -544,6 +549,15 @@ mod tests {
         assert!(missing.input.hear);
         assert_eq!(missing.input.gain, 0.0);
         assert!(toml::from_str::<Config>("[input]\nchannel = \"both\"").is_err());
+    }
+
+    #[test]
+    fn the_profiler_is_on_unless_the_file_turns_it_off() {
+        assert!(Config::default().profiler);
+        let old: Config = toml::from_str("video = \"ntsc\"\ngraphics = \"gl\"").unwrap();
+        assert!(old.profiler);
+        let off: Config = toml::from_str("profiler = false").unwrap();
+        assert!(!off.profiler);
     }
 
     #[test]

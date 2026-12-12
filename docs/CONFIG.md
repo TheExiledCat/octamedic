@@ -37,11 +37,16 @@ Some things to know:
 `crash.log`. `crash.log` holds the last crash, if there was one, and is worth attaching to a bug
 report. When the app crashes, a message says so and has a button that opens it.
 
+`profile.txt` is there too: how smoothly OctaMEDIC ran, written each time it closes normally (see
+[`profiler`](#profiler)). It describes the last session only, and is worth attaching to a report
+about OctaMEDIC feeling slow.
+
 ## An example
 
 ```toml
 video = "pal"
 graphics = "auto"
+profiler = true
 
 [input]
 device = "alsa:pulse"
@@ -148,6 +153,13 @@ octamedic_gui.exe
 ```
 
 The crash log says which backend was asked for and which graphics card and driver were picked.
+
+### `profiler`
+
+`true` (the default) or `false`. Records how smoothly OctaMEDIC runs (frame rate, how long each frame
+takes, late frames) and saves it to `profile.txt` in the same folder when you quit. It uses almost
+no processor time. With `false` nothing is measured and `profile.txt` isn't written, and one left
+from an earlier session stays as it was. It takes effect the next time OctaMEDIC starts.
 
 ### `[input]`
 

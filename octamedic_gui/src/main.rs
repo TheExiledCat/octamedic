@@ -155,8 +155,19 @@ fn run(
     #[cfg(windows)]
     system_keys::keep_menu_closed(ctx.gfx.window());
     let drawable_size = ggez_runner::drawable_size(&ctx);
-    let app = App::new(drawable_size, project, config, config_path, errors.to_vec())
-        .map_err(|error| GameError::ResourceLoadError(error.to_string()))?;
+    let renderer = match graphics {
+        GraphicsBackend::Auto => "GPU, backend picked automatically".to_owned(),
+        backend => format!("GPU, {backend}"),
+    };
+    let app = App::new(
+        drawable_size,
+        &renderer,
+        project,
+        config,
+        config_path,
+        errors.to_vec(),
+    )
+    .map_err(|error| GameError::ResourceLoadError(error.to_string()))?;
     let runner = GgezRunner::new(&mut ctx, app)?;
     icon::set_window_icons(ctx.gfx.window())?;
     if let Err(error) = framework::system_clipboard::install() {

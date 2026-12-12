@@ -43,6 +43,7 @@ pub enum Setting {
     MidiInput,
     MidiOutput,
     MidiOffset,
+    Profiler,
     Filter(usize),
 }
 
@@ -53,7 +54,7 @@ pub enum Item {
     Setting(Setting),
 }
 
-const SETTINGS: [Setting; 12] = [
+const SETTINGS: [Setting; 13] = [
     Setting::Graphics,
     Setting::Video,
     Setting::OutputDevice,
@@ -66,6 +67,7 @@ const SETTINGS: [Setting; 12] = [
     Setting::MidiInput,
     Setting::MidiOutput,
     Setting::MidiOffset,
+    Setting::Profiler,
 ];
 
 impl Setting {
@@ -76,6 +78,7 @@ impl Setting {
             Self::OutputDevice | Self::Mono | Self::PreviewGain => "Audio output",
             Self::InputDevice | Self::InputChannel | Self::Hear | Self::InputGain => "Audio input",
             Self::MidiInput | Self::MidiOutput | Self::MidiOffset => "MIDI",
+            Self::Profiler => "Diagnostics",
             Self::Filter(_) => "Screen filters",
         };
     }
@@ -94,6 +97,7 @@ impl Setting {
             Self::MidiInput => "MIDI input",
             Self::MidiOutput => "MIDI output",
             Self::MidiOffset => "MIDI offset (ms)",
+            Self::Profiler => "Record performance",
             Self::Filter(_) => "",
         };
     }
@@ -117,6 +121,9 @@ impl Setting {
             Self::MidiOutput => "The synth or device that OctaMEDIC sends notes to.",
             Self::MidiOffset => {
                 "Delays the MIDI after the sound, or sends it earlier when negative."
+            }
+            Self::Profiler => {
+                "Records how smoothly OctaMEDIC runs and saves it to profile.txt when you quit. It uses almost no CPU time. Turn it off if you don't need it."
             }
             Self::Filter(_) => "Space or Enter turns this screen filter on or off.",
         };
@@ -370,6 +377,7 @@ impl App {
             ),
             Setting::Mono => on_off(self.config.output.mono),
             Setting::Hear => on_off(self.config.input.hear),
+            Setting::Profiler => on_off(self.config.profiler),
             Setting::InputChannel => channel_label(self.config.input.channel).to_owned(),
             Setting::PreviewGain => self.config.output.preview_gain.to_string(),
             Setting::InputGain => self.config.input.gain.to_string(),
@@ -518,6 +526,7 @@ impl App {
         match setting {
             Setting::Mono => self.config.output.mono = !self.config.output.mono,
             Setting::Hear => self.config.input.hear = !self.config.input.hear,
+            Setting::Profiler => self.config.profiler = !self.config.profiler,
             Setting::Filter(i) => {
                 if let Some(filter) = self.config.filters.get_mut(i) {
                     filter.enabled = !filter.enabled;
@@ -528,7 +537,10 @@ impl App {
     }
 
     fn is_toggle(setting: Setting) -> bool {
-        return matches!(setting, Setting::Mono | Setting::Hear | Setting::Filter(_));
+        return matches!(
+            setting,
+            Setting::Mono | Setting::Hear | Setting::Profiler | Setting::Filter(_)
+        );
     }
 
     pub fn save(&mut self) -> bool {
@@ -1073,9 +1085,9 @@ pub(crate) mod tests {
         press(&mut app, KeyCode::Up);
         assert_eq!(app.selected_item(), Item::Start);
         press(&mut app, KeyCode::End);
-        assert_eq!(app.selected_item(), Item::Setting(Setting::MidiOffset));
+        assert_eq!(app.selected_item(), Item::Setting(Setting::Profiler));
         press(&mut app, KeyCode::Down);
-        assert_eq!(app.selected_item(), Item::Setting(Setting::MidiOffset));
+        assert_eq!(app.selected_item(), Item::Setting(Setting::Profiler));
     }
 
     #[test]
@@ -1114,6 +1126,20 @@ pub(crate) mod tests {
         assert_eq!(app.config.video, VideoStandard::Ntsc);
         press(&mut app, KeyCode::Right);
         assert_eq!(app.config.video, VideoStandard::Pal);
+    }
+
+    #[test]
+    fn the_profiler_toggle_flips_and_marks_the_config_changed() {
+        let (mut app, _) = app_with(Config::default(), None, true);
+        assert_eq!(Setting::Profiler.section(), "Diagnostics");
+        assert_eq!(app.value_text(Setting::Profiler), on_off(true));
+        select(&mut app, Setting::Profiler);
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.config.profiler);
+        assert_eq!(app.value_text(Setting::Profiler), on_off(false));
+        assert!(app.dirty());
+        type_char(&mut app, ' ');
+        assert!(app.config.profiler);
     }
 
     #[test]
@@ -1256,7 +1282,7 @@ pub(crate) mod tests {
             settings: Default::default(),
         });
         let (mut app, _) = app_with(config, None, true);
-        assert_eq!(app.items().len(), 2 + 12 + 1);
+        assert_eq!(app.items().len(), 2 + 13 + 1);
         select(&mut app, Setting::Filter(0));
         assert_eq!(app.label_text(Setting::Filter(0)), "scanlines");
         press(&mut app, KeyCode::Enter);

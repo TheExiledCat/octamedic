@@ -16,7 +16,7 @@ use ggez::{
 };
 use octamedic_config::Config;
 use octamedic_core::data::project::OctamedicProject;
-use rustuition::screen::Viewport;
+use rustuition::{profiler::Phase, screen::Viewport};
 
 use crate::{
     WINDOW_SCALE,
@@ -284,57 +284,16 @@ struct Pacer {
 }
 
 impl Pacer {
-    fn after_frame(&mut self, now: Instant, period: Duration) -> Instant {
-        self.next = next_frame_time(self.next, period, now);
-        return self.next;
-    }
-}
-
-// frames per second, counted over the last second or so
-struct FpsCounter {
-    since: Instant,
-    frames: u32,
-    fps: f64,
-}
-
-impl FpsCounter {
-    fn frame(&mut self, now: Instant) {
-        self.frames += 1;
-        let elapsed = now.duration_since(self.since);
-        if elapsed >= Duration::from_secs(1) {
-            self.fps = self.frames as f64 / elapsed.as_secs_f64();
-            self.since = now;
-            self.frames = 0;
-        }
-    }
-}
-
-// how long drawing takes on average, over the last 50 frames or so (about a second)
-#[derive(Default)]
-struct FrameTimes {
-    total: Duration,
-    frames: u32,
-    average: Duration,
-}
-
-impl FrameTimes {
-    const WINDOW: u32 = 50;
-
-    fn record(&mut self, time: Duration) {
-        self.total += time;
-        self.frames += 1;
-        if self.frames == Self::WINDOW {
-            self.average = self.total / self.frames;
-            self.total = Duration::ZERO;
-            self.frames = 0;
-        }
+    // whether the frame was late
+    fn after_frame(&mut self, now: Instant, period: Duration) -> bool {
+        let schedule = next_frame_time(self.next, period, now);
+        self.next = schedule.at;
+        return schedule.late;
     }
 }
 
 struct Shell {
     window: Window,
-    fps: FpsCounter,
-    draw_times: FrameTimes,
     quit_requested: bool,
 }
 
@@ -348,18 +307,11 @@ impl Host for Shell {
     }
 
     fn set_title(&mut self, title: &str) {
-        self.window.set_title(&format!(
-            "{title}software, draw {:.1} ms",
-            self.draw_times.average.as_secs_f64() * 1000.0
-        ));
+        self.window.set_title(&format!("{title} software"));
     }
 
     fn request_quit(&mut self) {
         self.quit_requested = true;
-    }
-
-    fn fps(&self) -> f64 {
-        return self.fps.fps;
     }
 }
 
@@ -391,12 +343,12 @@ impl SoftwareRunner {
     }
 
     fn frame(&mut self) {
-        let now = Instant::now();
-        self.shell.fps.frame(now);
         self.app.update(&mut self.shell);
         self.draw();
+        let now = Instant::now();
         let period = Duration::from_secs(1) / self.app.video().clock().frame_rate;
-        self.pacer.after_frame(Instant::now(), period);
+        let late = self.pacer.after_frame(now, period);
+        self.app.end_frame(now, late);
     }
 
     fn draw(&mut self) {
@@ -404,7 +356,6 @@ impl SoftwareRunner {
         if width == 0 || height == 0 {
             return;
         }
-        let started = Instant::now();
         let frame = self.app.paint_frame();
         let window = [width as usize, height as usize];
         let source = [frame.width() as usize, frame.height() as usize];
@@ -416,6 +367,7 @@ impl SoftwareRunner {
         match self.surface.buffer_mut() {
             Ok(mut buffer) => {
                 scaler.draw(frame.pixels(), &mut buffer);
+                self.app.lap(Phase::Scale);
                 if let Err(error) = buffer.present() {
                     crash_log::note(format!("Couldn't show the software frame: {error}"));
                 }
@@ -423,7 +375,7 @@ impl SoftwareRunner {
             Err(error) => crash_log::note(format!("Couldn't get the software buffer: {error}")),
         }
         self.scaler = Some(scaler);
-        self.shell.draw_times.record(started.elapsed());
+        self.app.lap(Phase::Present);
     }
 
     fn event(&mut self, event: Event<()>, control_flow: &mut ControlFlow) {
@@ -491,8 +443,15 @@ pub fn run(
     let surface = unsafe { softbuffer::Surface::new(&context, &window) }
         .map_err(|error| GameError::RenderError(error.to_string()))?;
     let drawable_size = size_array(window.inner_size());
-    let app = App::new(drawable_size, project, config, config_path, errors.to_vec())
-        .map_err(|error| GameError::ResourceLoadError(error.to_string()))?;
+    let app = App::new(
+        drawable_size,
+        "software",
+        project,
+        config,
+        config_path,
+        errors.to_vec(),
+    )
+    .map_err(|error| GameError::ResourceLoadError(error.to_string()))?;
     icon::set_window_icons(&window)?;
     if let Err(error) = system_clipboard::install() {
         crash_log::note(error);
@@ -506,12 +465,6 @@ pub fn run(
         _context: context,
         shell: Shell {
             window,
-            fps: FpsCounter {
-                since: now,
-                frames: 0,
-                fps: 0.0,
-            },
-            draw_times: FrameTimes::default(),
             quit_requested: false,
         },
         app,
@@ -646,26 +599,13 @@ mod tests {
         let start = Instant::now();
         let period = Duration::from_millis(20);
         let mut pacer = Pacer { next: start };
-        assert_eq!(pacer.after_frame(start, period), start + period);
-        assert_eq!(
-            pacer.after_frame(start + period, period),
-            start + period * 2
-        );
+        assert!(!pacer.after_frame(start + period, period));
+        assert_eq!(pacer.next, start + period);
+        assert!(!pacer.after_frame(start + period, period));
+        assert_eq!(pacer.next, start + period * 2);
         let late = start + Duration::from_secs(1);
-        assert_eq!(pacer.after_frame(late, period), late);
-    }
-
-    #[test]
-    fn frame_times_average_over_a_window() {
-        let mut times = FrameTimes::default();
-        for _ in 0..FrameTimes::WINDOW - 1 {
-            times.record(Duration::from_millis(4));
-        }
-        assert_eq!(times.average, Duration::ZERO);
-        times.record(Duration::from_millis(54));
-        assert_eq!(times.average, Duration::from_millis(5));
-        times.record(Duration::from_millis(100));
-        assert_eq!(times.average, Duration::from_millis(5));
+        assert!(pacer.after_frame(late, period));
+        assert_eq!(pacer.next, late);
     }
 
     #[derive(Default)]

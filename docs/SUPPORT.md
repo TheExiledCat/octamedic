@@ -280,6 +280,14 @@ If `config.toml` can't be read, OctaMEDIC renames it to `config.toml.bak`, start
 and says so in a notification. To start over on purpose, close OctaMEDIC and delete `config.toml`.
 [CONFIG.md](CONFIG.md) has every setting.
 
+### OctaMEDIC feels slow or choppy
+
+Send `profile.txt` from the settings folder (see
+[Where OctaMEDIC keeps its files](#where-octamedic-keeps-its-files)) with your report. OctaMEDIC
+writes it when you quit, and it describes that session, so quit normally after the slow part. It
+says how fast the screen ran and how long each frame took. If it isn't there, the profiler may be
+turned off: [CONFIG.md](CONFIG.md#profiler) says how to turn it on.
+
 ### The screen looks blurry, curved or noisy
 
 Those are the screen filters. Ctrl+F11 opens them, with **Toggle all** to switch them all off.
@@ -292,7 +300,8 @@ Those are the screen filters. Ctrl+F11 opens them, with **Toggle all** to switch
 | macOS | `~/Library/Application Support/octamedic` (in Finder: **Go > Go to Folder…**) |
 | Linux | `~/.config/octamedic` |
 
-`config.toml` holds the settings, and `crash.log` the last crash. When OctaMEDIC crashes, a message
+`config.toml` holds the settings, `profile.txt` how smoothly the last session ran, and `crash.log`
+the last crash. When OctaMEDIC crashes, a message
 says so and its **Open crash log** button (**Yes** on Windows) opens it.
 
 ## Reporting a problem

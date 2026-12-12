@@ -3,9 +3,9 @@
 What OctaMEDIC reads and writes besides what `mmd/format.md` (the original MMD
 documentation) covers, and how OctaMED's own files and samples work.
 
-## config.toml and crash.log
+## config.toml, crash.log and profile.txt
 
-Both are in the config folder (`files::get_config_directory_root`). [CONFIG.md](CONFIG.md) has where
+All are in the config folder (`files::get_config_directory_root`). [CONFIG.md](CONFIG.md) has where
 that is and every setting in `config.toml`; it's loaded and saved by the `octamedic_config` crate.
 
 `shortcuts.toml` is in the same folder, loaded and saved by `app/files/shortcuts.rs`, and is also
@@ -18,6 +18,11 @@ kept, so saving doesn't lose an unplugged drive's.
 when a frame can't be drawn (`crash_log.rs`). It starts with the version and system, the graphics
 backend asked for and the adapter wgpu picked, the startup errors and any warnings, then the errors
 of that run in order, with a backtrace for a panic. Only the last run that had an error is kept.
+
+`profile.txt` is the frame timing report from `rustuition::profiler`, written by both runners
+(`app/profiling.rs`) when the app closes normally, if `profiler` is on in `config.toml`. It's written
+to `profile.txt.tmp` first and renamed over the old one, so a crash while writing never leaves half
+a file, and it describes the last session only. A failure to write it is noted in the crash log.
 
 When a crash closes the app, `alert.rs` says so with the system's own message box and offers to
 open the crash log: MessageBox on Windows, `osascript` on macOS, and zenity or kdialog on Linux
