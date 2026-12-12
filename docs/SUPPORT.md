@@ -90,7 +90,7 @@ On macOS or Linux, from a terminal:
 OCTAMEDIC_GRAPHICS=software ./octamedic_gui
 ```
 
-You can tell it's on because the window title says "software". It's slower than the normal way,
+You can tell it's on because the window title ends in "software". It's slower than the normal way,
 and the screen filters are worked out by the processor, so on an old machine they can make it
 choppy. Turn them off if it does.
 
@@ -287,8 +287,12 @@ Send `profile.txt` from the settings folder (see
 writes it when you quit, and it describes that session, so quit normally after the slow part. It
 says how fast the screen ran and how long each frame took. If it isn't there, the profiler may be
 turned off: [CONFIG.md](CONFIG.md#profiler) says how to turn it on. To watch the numbers live,
-press Ctrl+Shift+F10: a small box in the bottom right corner shows the frame rate, how long frames
-take and how many were skipped or late over the last ten seconds.
+press Ctrl+Shift+F10: a small box in the bottom right corner shows, over about the last ten
+seconds, the frame rate against the target (50 on PAL, 60 on NTSC), the 1% and 0.1% low (the
+average rate of the slowest frames, which is what stutter shows up in), the time each frame took
+and which part of it took longest, and how many frames were skipped (nothing changed), partly
+redrawn, or late. A screenshot of it helps too. Frames that were skipped aren't a problem: they
+mean the software renderer had nothing to redraw.
 
 ### The screen looks blurry, curved or noisy
 

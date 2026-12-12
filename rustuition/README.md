@@ -316,4 +316,5 @@ time, the `Phase` times, `Outcome`, late), and `report` for the plain-text profi
 fixed-size `Histogram`s (10 µs buckets to 100 ms, so about 40 KB each), and `percentile`,
 `mean`, `average_fps` and `low_fps` (the average FPS over the slowest 1% or 0.1% of frames) are
 plain functions over them. The first second of a segment is counted as warm-up and left out.
-`Stopwatch` times phases if you have no clock of your own.
+`Stopwatch` times phases if you have no clock of your own. `report` takes a `ReportHeader` (app
+version, date, OS, renderer, session length), which the caller fills in.

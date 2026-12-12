@@ -87,6 +87,7 @@ the original never had. A ticked box is finished.
 - [x] Settings kept in `config.toml`
 - [x] A software renderer for machines without a usable graphics card
 - [x] `octamedic-configurer`, a terminal app for editing the settings
+- [x] A profiler: `profile.txt` after each session, and a live frame timing box (Ctrl+Shift+F10)
 
 ### To do
 - [ ] Undo for block list changes (new, insert, delete, split, join)

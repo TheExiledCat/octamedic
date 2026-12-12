@@ -69,6 +69,28 @@ a runner owns the window and the event loop: `ggez_runner.rs` draws on the graph
 modifiers into `KeyCode` and `KeyMods` (`from_winit` and `from_ggez_mods` in `framework/keys.rs`)
 before the app sees them, so no ggez types go past it.
 
+`App::paint_frame` paints the screen and the pointer, through the filters when they're on, and
+the runner shows `App::frame`. The app keeps two framebuffers and swaps them, so the last frame
+stays around to compare with (`App::previous_frame`, only when both were painted unfiltered at
+the same size). The software runner uses that to skip a frame that came out the same as the last
+and to write and present only the bands of rows that changed (`present_with_damage`). The planning
+is in `software/plan.rs` (`Scaler`, `Plan`, `Shown`). A resize, an expose, a lost focus or a failed
+present makes the next frame a full one, and so does a buffer that isn't the last one shown. With
+the filters on, the viewport is presented whole. Frames are paced to the video standard's rate by
+the runner, since vsync is off. The window title is the target rate, set when the standard changes,
+and the software runner adds "software" to it.
+
+`app/profiling.rs` keeps the frame profile for both runners: they call `App::lap` after each phase
+(update, paint, filters, scale, present), `set_outcome` and `end_frame`, and the app writes
+`profile.txt` when it closes normally (see [docs/FILES.md](../docs/FILES.md)). The profile has a
+segment for each window size, video standard, set of filters and overlay on or off.
+`app/profile_overlay.rs` is the box Ctrl+Shift+F10 shows (`MainAction::ToggleProfiler`, a normal
+keymap action), over the last 600 frames: fps in the last second against the target, the average,
+the 1% and 0.1% low (see the [profiler](../rustuition/README.md#profiler)), work time and its
+biggest phase, and how many frames were skipped, damaged or late. Its numbers change twice a
+second so the box doesn't defeat the skipping. `profiler = false` in `config.toml` turns the
+profiler and the overlay off.
+
 ## The app
 
 `MainView` (`app/main_view.rs`) is the whole screen and handles global keys like Ctrl+Q, and last of
@@ -374,7 +396,7 @@ highlights by flipping a bitplane under the line, so every pen there swaps for i
 (black and light grey, pink and blush, the band's greys); `highlight` in the block editor does
 the same.
 
-`app/files/mod.rs` knows the folders: the config folder (`config.toml`, `keybinds.toml`) and the
+`app/files/mod.rs` knows the folders: the config folder (`config.toml`, `shortcuts.toml`) and the
 projects folder inside the music folder. `initialize` creates them at startup.
 
 The FILES screen is `FileBrowser` (`app/main/file_browser.rs`): the current folder on the left

@@ -67,7 +67,10 @@ A new setting in `config.toml` needs more than the field in `octamedic_config`:
 
 - **The configurer:** add it to `octamedic_configurer` (the `Setting` enum and `SETTINGS` in
   `src/app.rs`, with its section, label and help text), so people who can't open the app can still
-  change it. Check that saving there keeps it, and that the file's other keys still survive.
+  change it. Add a top level key to `TOP_KEYS` in `src/store.rs` too (and a key inside `[input]`,
+  `[output]` or `[midi]` to `SECTION_KEYS`). Anything not listed there is treated as somebody's
+  own and copied from the old file, so saving would bring back the value you just changed. Check
+  that saving keeps it, and that the file's other keys still survive.
 - **Its limits:** a value with a range (a gain, an offset) gets its constants in `octamedic_config`,
   so the app and the configurer share one definition.
 - **The docs:** [docs/CONFIG.md](docs/CONFIG.md), and [docs/SUPPORT.md](docs/SUPPORT.md) if it helps

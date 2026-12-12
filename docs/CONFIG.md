@@ -9,7 +9,7 @@ changes.
 
 The zip has a second program, `octamedic-configurer` (`octamedic-configurer.exe` on Windows). Open
 it and it shows the settings in a terminal window: the graphics backend, the video standard, the
-sound devices, MIDI ports and the screen filters. Move with the arrow keys or the mouse, press
+sound devices, MIDI ports, the screen filters and the profiler (under Diagnostics). Move with the arrow keys or the mouse, press
 Enter to change something and `S` to save. Each setting has a line of explanation under the list.
 You can also open the settings folder from it, and start OctaMEDIC when you're done.
 

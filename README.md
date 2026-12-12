@@ -129,8 +129,8 @@ A few keys that aren't in the original:
 ## Configuration
 
 Settings are saved in `config.toml` as you change them in the app: the video standard, the sound
-device, mono, and the screen filters. The graphics backend is set with `octamedic-configurer`, the
-settings program in the zip, or by hand in the file. The FILES
+device, mono, and the screen filters. The graphics backend and the profiler are set with
+`octamedic-configurer`, the settings program in the zip, or by hand in the file. The FILES
 screen's own shortcuts are in `shortcuts.toml`, next to it.
 [docs/CONFIG.md](docs/CONFIG.md) says where they are and what every setting does.
 

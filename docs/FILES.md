@@ -19,9 +19,9 @@ when a frame can't be drawn (`crash_log.rs`). It starts with the version and sys
 backend asked for and the adapter wgpu picked, the startup errors and any warnings, then the errors
 of that run in order, with a backtrace for a panic. Only the last run that had an error is kept.
 
-`profile.txt` is the frame timing report from `rustuition::profiler`, written by both runners
-(`app/profiling.rs`) when the app closes normally, if `profiler` is on in `config.toml`. It's written
-to `profile.txt.tmp` first and renamed over the old one, so a crash while writing never leaves half
+`profile.txt` is the frame timing report from `rustuition::profiler`, kept by `app/profiling.rs`
+for both runners and written by `App::save_profile` when the app closes normally, if `profiler` is
+on in `config.toml`. It's written to `profile.txt.tmp` first and renamed over the old one, so a crash while writing never leaves half
 a file, and it describes the last session only. A failure to write it is noted in the crash log.
 
 Ctrl+Shift+F10 (`MainAction::ToggleProfiler`) shows a live overlay, `app/profile_overlay.rs`, painted
