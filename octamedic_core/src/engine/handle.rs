@@ -58,6 +58,12 @@ pub enum EngineCommand {
         pattern: PatternId,
         row: usize,
     },
+    /// Swaps the block under the playhead and carries on: same row, same tick, nothing
+    /// retriggered. Does nothing while stopped.
+    SwitchBlock {
+        sequence_index: usize,
+        pattern: PatternId,
+    },
     Stop,
     SetPattern {
         id: PatternId,
@@ -394,6 +400,13 @@ impl EngineHandle {
             sequence_index,
             pattern,
             row,
+        });
+    }
+
+    pub fn switch_block(&self, sequence_index: usize, pattern: PatternId) {
+        self.send(EngineCommand::SwitchBlock {
+            sequence_index,
+            pattern,
         });
     }
 

@@ -323,6 +323,10 @@ impl OctamedicEngine {
                 pattern,
                 row,
             } => self.jump(sequence_index, pattern, row),
+            EngineCommand::SwitchBlock {
+                sequence_index,
+                pattern,
+            } => self.switch_block(sequence_index, pattern),
             EngineCommand::Stop => self.stop(),
             EngineCommand::SetPattern { id, pattern } => self.set_pattern(id, pattern),
             EngineCommand::SetSequence { sequence } => self.sequence = sequence,
@@ -491,6 +495,30 @@ impl OctamedicEngine {
         }
         if let Some(clock) = &mut self.clock {
             clock.tick = 0;
+        }
+        self.publish_position();
+    }
+
+    // Row events only fire on a row's first tick, so leaving the tick counter alone is what keeps
+    // the row already under way from playing again. The next advance reads the new block.
+    fn switch_block(&mut self, sequence_index: usize, pattern: PatternId) {
+        if self.clock.is_none() {
+            return;
+        }
+        let Some(lines) = self.patterns.get(pattern.0 as usize).map(|p| p.lines.len()) else {
+            return;
+        };
+        let in_song = matches!(self.mode, PlayMode::Song | PlayMode::SongLoop);
+        if in_song && sequence_index >= self.sequence.len() {
+            return;
+        }
+        self.position = Position {
+            sequence_index: if in_song { sequence_index } else { 0 },
+            pattern,
+            row: self.position.row.min(lines.saturating_sub(1)),
+        };
+        if in_song {
+            self.queued_sequence_index = None;
         }
         self.publish_position();
     }
@@ -2003,6 +2031,160 @@ mod tests {
         );
         assert_eq!(status.play_mode(), PlayMode::SongLoop);
         assert!(engine.voices[0].is_some());
+    }
+
+    fn switch_engine(
+        song: bool,
+    ) -> (
+        OctamedicEngine,
+        Sender<EngineCommand>,
+        Arc<EngineStatus>,
+        mpsc::Receiver<Vec<u8>>,
+    ) {
+        let (mut engine, commands, sent) = midi_engine(|i| i.midi.channel = Some(1));
+        let status = engine.status.clone();
+        commands.send(EngineCommand::SetTempo(tempo(3))).unwrap();
+        let lines = [8, 4];
+        for id in 0..2 {
+            commands
+                .send(EngineCommand::SetPattern {
+                    id: PatternId(id),
+                    pattern: Arc::new(pattern(lines[id as usize], &[(0, 13), (1, 13), (2, 13)])),
+                })
+                .unwrap();
+        }
+        commands
+            .send(EngineCommand::SetSequence {
+                sequence: vec![PatternId(0), PatternId(1)],
+            })
+            .unwrap();
+        commands
+            .send(if song {
+                EngineCommand::PlaySong {
+                    sequence_start: 0,
+                    row: 0,
+                    looping: true,
+                }
+            } else {
+                EngineCommand::PlayPattern {
+                    pattern: PatternId(0),
+                    row: 0,
+                    looping: true,
+                }
+            })
+            .unwrap();
+        // first tick of row 0 only
+        run(&mut engine, 1);
+        run(&mut engine, 100);
+        sent.try_iter().for_each(drop);
+        return (engine, commands, status, sent);
+    }
+
+    fn switch_to(commands: &Sender<EngineCommand>, sequence_index: usize, id: u8) {
+        commands
+            .send(EngineCommand::SwitchBlock {
+                sequence_index,
+                pattern: PatternId(id),
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_block_switch_keeps_the_row_and_tick_and_doesnt_retrigger() {
+        let (mut engine, commands, status, sent) = switch_engine(false);
+        let tick = engine.clock.as_ref().map(|clock| clock.tick);
+        let owed = engine.frames_until_tick;
+        switch_to(&commands, 0, 1);
+        run(&mut engine, 1);
+        assert_eq!((status.pattern(), status.row()), (1, 0));
+        assert_eq!(engine.clock.as_ref().map(|clock| clock.tick), tick);
+        assert!((engine.frames_until_tick - owed).abs() < 2.0);
+        // rest of row 0
+        run(&mut engine, 100);
+        assert_eq!(status.row(), 0);
+        assert!(sent.try_iter().next().is_none());
+        // the next advance plays row 1 of the new block
+        run(&mut engine, 100);
+        assert_eq!((status.pattern(), status.row()), (1, 1));
+        assert_eq!(
+            sent.try_iter().collect::<Vec<_>>(),
+            [vec![0x80, 48, 0], vec![0x90, 48, 127]]
+        );
+    }
+
+    #[test]
+    fn a_block_switch_keeps_held_notes_sounding() {
+        let (mut engine, commands, _, _) = switch_engine(false);
+        assert!(engine.voices[0].is_some());
+        switch_to(&commands, 0, 1);
+        let out = run(&mut engine, 20);
+        assert!(engine.voices[0].is_some());
+        assert!(engine.track_instruments[0].is_some());
+        assert!(out.iter().all(|&sample| sample != 0.0));
+    }
+
+    #[test]
+    fn a_block_switch_while_stopped_does_nothing() {
+        let (mut engine, commands, status) = engine();
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(1),
+                pattern: Arc::new(pattern(4, &[])),
+            })
+            .unwrap();
+        switch_to(&commands, 0, 1);
+        run(&mut engine, 10);
+        assert_eq!(status.pattern(), 0);
+        assert!(engine.clock.is_none());
+    }
+
+    #[test]
+    fn a_block_switch_to_a_missing_block_is_ignored() {
+        let (mut engine, commands, status, _) = switch_engine(true);
+        switch_to(&commands, 0, 9);
+        switch_to(&commands, 5, 1);
+        run(&mut engine, 1);
+        assert_eq!((status.sequence_index(), status.pattern()), (0, 0));
+    }
+
+    #[test]
+    fn a_block_switch_clamps_the_row_to_a_shorter_block() {
+        let (mut engine, commands, status, _) = switch_engine(false);
+        commands
+            .send(EngineCommand::Jump {
+                sequence_index: 0,
+                pattern: PatternId(0),
+                row: 7,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        switch_to(&commands, 0, 1);
+        run(&mut engine, 1);
+        assert_eq!((status.pattern(), status.row()), (1, 3));
+    }
+
+    #[test]
+    fn a_block_switch_in_a_song_sets_the_sequence_index_and_clears_the_queue() {
+        let (mut engine, commands, status, _) = switch_engine(true);
+        commands
+            .send(EngineCommand::QueueSequenceIndex(Some(0)))
+            .unwrap();
+        switch_to(&commands, 1, 1);
+        run(&mut engine, 1);
+        assert_eq!(
+            (status.sequence_index(), status.pattern(), status.row()),
+            (1, 1, 0)
+        );
+        assert_eq!(engine.queued_sequence_index, None);
+        assert_eq!(status.play_mode(), PlayMode::SongLoop);
+    }
+
+    #[test]
+    fn a_block_switch_sends_no_midi_transport() {
+        let (mut engine, commands, _, sent) = switch_engine(false);
+        switch_to(&commands, 0, 1);
+        run(&mut engine, 1);
+        assert!(sent.try_iter().next().is_none());
     }
 
     #[test]

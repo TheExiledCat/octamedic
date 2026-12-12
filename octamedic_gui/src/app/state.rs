@@ -1461,20 +1461,32 @@ impl AppState {
         self.change_block((self.active_pattern.0 as usize).saturating_sub(1));
     }
 
-    /// Picks a block as the user. While playing, playback moves there at once.
+    /// Picks a block as the user. While playing, the new block takes over under the playhead.
     pub fn change_block(&mut self, index: usize) {
         let before = self.active_pattern;
         self.select_block(index);
         if self.active_pattern != before && self.is_playing() {
-            self.jump_playback();
+            self.move_playback(true);
         }
     }
 
     /// Moves playback to the cursor's line in the active block, without waiting for the block to
     /// end or cutting off the notes that are sounding.
     pub fn jump_playback(&mut self) {
-        let line = self.cursor.line;
+        self.move_playback(false);
+    }
+
+    // a block change keeps the row and tick the engine is on, so the jump marker holds the row
+    // it will report
+    fn move_playback(&mut self, switch_block: bool) {
         let block = self.active_pattern;
+        let line = if switch_block {
+            let lines = self.song().patterns().get(block.0 as usize);
+            let last = lines.map_or(0, |pattern| pattern.line_count().saturating_sub(1));
+            self.engine.status().row().min(last)
+        } else {
+            self.cursor.line
+        };
         let playing = self.engine.status().sequence_index();
         let sequence = self.song().sequence();
         let position = if sequence.get(playing) == Some(&block) {
@@ -1488,7 +1500,11 @@ impl AppState {
                 self.queued_sequence_index = None;
                 self.engine.queue_sequence_index(None);
                 self.send_all_to_engine();
-                self.engine.jump(index, block, line);
+                if switch_block {
+                    self.engine.switch_block(index, block);
+                } else {
+                    self.engine.jump(index, block, line);
+                }
             }
             // a block outside the sequence can only be played on its own, which restarts
             Some(_) | None if self.is_playing_song() => {
@@ -1498,7 +1514,11 @@ impl AppState {
             }
             _ => {
                 self.send_all_to_engine();
-                self.engine.jump(0, block, line);
+                if switch_block {
+                    self.engine.switch_block(0, block);
+                } else {
+                    self.engine.jump(0, block, line);
+                }
             }
         }
         self.playback_jump = Some((Instant::now(), block.0 as usize, line));
@@ -2788,6 +2808,27 @@ mod tests {
         state.engine.status().set_position(0, 2, 0);
         state.update();
         assert_eq!(state.active_pattern, PatternId(2));
+    }
+
+    #[test]
+    fn changing_block_while_playing_keeps_the_engine_row() {
+        let mut state = state();
+        add_blocks(&mut state, 1);
+        state.play_pattern(PatternId(0), 0);
+        state.engine.status().set_play_mode(PlayMode::PatternLoop);
+        state.engine.status().set_position(0, 0, 5);
+        state.cursor.line = 2;
+        state.next_pattern();
+        assert_eq!(state.cursor.line, 2);
+        assert_eq!(
+            state.playback_jump.map(|jump| (jump.1, jump.2)),
+            Some((1, 5))
+        );
+        state.jump_playback();
+        assert_eq!(
+            state.playback_jump.map(|jump| (jump.1, jump.2)),
+            Some((1, 2))
+        );
     }
 
     #[test]
