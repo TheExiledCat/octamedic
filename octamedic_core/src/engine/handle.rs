@@ -51,6 +51,19 @@ pub enum EngineCommand {
         row: usize,
         looping: bool,
     },
+    /// Moves playback to another row without cutting off what's sounding. Does nothing
+    /// while stopped.
+    Jump {
+        sequence_index: usize,
+        pattern: PatternId,
+        row: usize,
+    },
+    /// Swaps the block under the playhead and carries on: same row, same tick, nothing
+    /// retriggered. Does nothing while stopped.
+    SwitchBlock {
+        sequence_index: usize,
+        pattern: PatternId,
+    },
     Stop,
     SetPattern {
         id: PatternId,
@@ -158,6 +171,7 @@ pub struct EngineStatus {
     sequence_index: AtomicUsize,
     pattern: AtomicUsize,
     row: AtomicUsize,
+    blocks_played: AtomicUsize,
     scopes: Arc<Scopes>,
     sample_position: AtomicUsize,
     // a NoteTrigger per track, packed so it's read in one go
@@ -171,6 +185,7 @@ impl Default for EngineStatus {
             sequence_index: AtomicUsize::default(),
             pattern: AtomicUsize::default(),
             row: AtomicUsize::default(),
+            blocks_played: AtomicUsize::default(),
             scopes: Arc::default(),
             sample_position: AtomicUsize::new(NOT_PLAYING),
             triggers: (0..MAX_TRACKS).map(|_| AtomicU32::default()).collect(),
@@ -218,6 +233,11 @@ impl EngineStatus {
         return self.row.load(Ordering::Relaxed);
     }
 
+    /// Counts every time playback reaches the start of a block by itself, not by a jump.
+    pub fn blocks_played(&self) -> usize {
+        return self.blocks_played.load(Ordering::Relaxed);
+    }
+
     pub fn scopes(&self) -> &Arc<Scopes> {
         return &self.scopes;
     }
@@ -234,6 +254,10 @@ impl EngineStatus {
 
     pub fn set_play_mode(&self, mode: PlayMode) {
         self.play_mode.store(mode as u8, Ordering::Relaxed);
+    }
+
+    pub fn count_block(&self) {
+        self.blocks_played.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn set_position(&self, sequence_index: usize, pattern: usize, row: usize) {
@@ -368,6 +392,21 @@ impl EngineHandle {
             sequence_start,
             row,
             looping,
+        });
+    }
+
+    pub fn jump(&self, sequence_index: usize, pattern: PatternId, row: usize) {
+        self.send(EngineCommand::Jump {
+            sequence_index,
+            pattern,
+            row,
+        });
+    }
+
+    pub fn switch_block(&self, sequence_index: usize, pattern: PatternId) {
+        self.send(EngineCommand::SwitchBlock {
+            sequence_index,
+            pattern,
         });
     }
 

@@ -593,8 +593,12 @@ impl KeyActions for BlockEditor {
             action,
             Up | Down | FirstLine | SecondQuarter | Middle | LastQuarter | LastLine
         );
-        if moved_line && state.play_on_move && state.cursor.line != line_before {
-            state.play_line(state.cursor.line);
+        if moved_line && state.cursor.line != line_before {
+            if state.is_playing() {
+                state.jump_playback();
+            } else if state.play_on_move {
+                state.play_line(state.cursor.line);
+            }
         }
     }
 
@@ -647,8 +651,11 @@ impl Gadget<AppState, Event> for BlockEditor {
         let lines = state
             .active_pattern()
             .map_or(1, |pattern| pattern.line_count());
-        let row = state.engine.status().row();
-        state.cursor.line = row.min(lines.saturating_sub(1));
+        let status = state.engine.status();
+        let (block, row) = (status.pattern(), status.row());
+        if !state.waiting_for_jump(block, row) {
+            state.cursor.line = row.min(lines.saturating_sub(1));
+        }
         let scopes = state.engine.status().scopes();
         for channel in 0..SCOPE_CHANNELS {
             let samples = scopes.read(channel);
