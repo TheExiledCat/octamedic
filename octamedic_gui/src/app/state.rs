@@ -276,6 +276,8 @@ pub struct AppState {
     // running on the default device because the configured device couldn't be opened
     using_fallback: bool,
     queued_sequence_index: Option<usize>,
+    // the engine's block count when the position was queued
+    queued_at_block: usize,
     playback_jump: Option<(Instant, usize, usize)>,
     started: Option<PlayStart>,
     muted_tracks: [bool; SONG_TRACKS],
@@ -402,6 +404,7 @@ impl AppState {
             audio_failed: false,
             using_fallback: false,
             queued_sequence_index: None,
+            queued_at_block: 0,
             playback_jump: None,
             started: None,
             muted_tracks: [false; SONG_TRACKS],
@@ -485,10 +488,11 @@ impl AppState {
                 status.pattern(),
                 status.row(),
             );
+            let blocks_played = status.blocks_played();
             let waiting = self.waiting_for_jump(block, row);
             // a block plays outside the sequence
             if !waiting && matches!(mode, PlayMode::Song | PlayMode::SongLoop) {
-                self.follow_sequence(index);
+                self.follow_sequence(index, blocks_played);
             }
             if !waiting {
                 self.select_block(block);
@@ -1393,6 +1397,9 @@ impl AppState {
             let playing = self.engine.status().sequence_index();
             let queued =
                 (self.active_sequence_index != playing).then_some(self.active_sequence_index);
+            if self.queued_sequence_index.is_none() {
+                self.queued_at_block = self.engine.status().blocks_played();
+            }
             self.queued_sequence_index = queued;
             self.engine.queue_sequence_index(queued);
         } else {
@@ -1408,9 +1415,13 @@ impl AppState {
         );
     }
 
-    fn follow_sequence(&mut self, playing: usize) {
+    // the queued position stays selected until the engine starts its next block, which is the one
+    // after it
+    fn follow_sequence(&mut self, playing: usize, blocks_played: usize) {
         match self.queued_sequence_index {
-            Some(queued) if queued != playing => self.keep_sequence_index_inside(queued),
+            Some(queued) if blocks_played == self.queued_at_block => {
+                self.keep_sequence_index_inside(queued)
+            }
             _ => {
                 self.queued_sequence_index = None;
                 self.keep_sequence_index_inside(playing);
@@ -2458,6 +2469,30 @@ mod tests {
         assert_eq!(state.active_pattern, PatternId(1));
         state.prev_sequence();
         assert_eq!(state.active_pattern, PatternId(0));
+    }
+
+    #[test]
+    fn queued_sequence_stays_selected_until_the_engine_moves_on() {
+        let mut state = state();
+        add_blocks(&mut state, 3);
+        state
+            .song_mut()
+            .sequence_mut()
+            .splice(.., [PatternId(0), PatternId(1), PatternId(2), PatternId(3)]);
+        state.play_song(0, 0);
+        state.engine.status().set_play_mode(PlayMode::SongLoop);
+        state.engine.status().set_position(0, 0, 0);
+        state.set_sequence(2);
+        assert_eq!(state.queued_sequence_index, Some(2));
+        state.follow_sequence(0, state.engine.status().blocks_played());
+        assert_eq!(state.active_sequence_index, 2);
+        assert_eq!(state.queued_sequence_index, Some(2));
+
+        state.engine.status().set_position(3, 3, 0);
+        state.engine.status().count_block();
+        state.follow_sequence(3, state.engine.status().blocks_played());
+        assert_eq!(state.queued_sequence_index, None);
+        assert_eq!(state.active_sequence_index, 3);
     }
 
     #[test]

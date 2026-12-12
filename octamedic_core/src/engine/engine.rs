@@ -600,6 +600,7 @@ impl OctamedicEngine {
             Some(position) => {
                 if position.row == 0 {
                     self.queued_sequence_index = None;
+                    self.status.count_block();
                 }
                 self.position = position;
             }
@@ -623,10 +624,12 @@ impl OctamedicEngine {
             PlayMode::Pattern => return None,
             _ => {}
         }
-        next.sequence_index = match self.queued_sequence_index {
+        // a queued position counts as the one the song is at, so the block after it plays
+        let at = match self.queued_sequence_index {
             Some(index) if index < self.sequence.len() => index,
-            _ => next.sequence_index + 1,
+            _ => next.sequence_index,
         };
+        next.sequence_index = at + 1;
         if next.sequence_index >= self.sequence.len() {
             if self.mode == PlayMode::Song {
                 return None;
@@ -2287,18 +2290,62 @@ mod tests {
     }
 
     #[test]
-    fn queued_index_waits_for_block_end() {
-        let (mut engine, commands, status) = play_sequence(vec![0, 1, 2, 0]);
+    fn queued_index_plays_the_block_after_it() {
+        let (mut engine, commands, status) = play_sequence(vec![0, 1, 2, 0, 1]);
         run(&mut engine, 50);
         commands
-            .send(EngineCommand::QueueSequenceIndex(Some(3)))
+            .send(EngineCommand::QueueSequenceIndex(Some(2)))
             .unwrap();
         run(&mut engine, 100);
         assert_eq!(status.sequence_index(), 0);
         run(&mut engine, 100);
         assert_eq!(status.sequence_index(), 3);
+        assert_eq!(status.blocks_played(), 1);
+        run(&mut engine, 200);
+        assert_eq!(status.sequence_index(), 4);
+    }
+
+    #[test]
+    fn queued_last_index_wraps_in_a_song_loop() {
+        let (mut engine, commands, status) = play_sequence(vec![0, 1, 2, 0]);
+        run(&mut engine, 50);
+        commands
+            .send(EngineCommand::QueueSequenceIndex(Some(3)))
+            .unwrap();
         run(&mut engine, 200);
         assert_eq!(status.sequence_index(), 0);
+        run(&mut engine, 200);
+        assert_eq!(status.sequence_index(), 1);
+    }
+
+    #[test]
+    fn queued_last_index_ends_a_song() {
+        let (mut engine, commands, status) = play_sequence(vec![0, 1, 2]);
+        commands.send(EngineCommand::Stop).unwrap();
+        commands
+            .send(EngineCommand::PlaySong {
+                sequence_start: 0,
+                row: 0,
+                looping: false,
+            })
+            .unwrap();
+        run(&mut engine, 50);
+        commands
+            .send(EngineCommand::QueueSequenceIndex(Some(2)))
+            .unwrap();
+        run(&mut engine, 300);
+        assert_eq!(status.play_mode(), PlayMode::Paused);
+    }
+
+    #[test]
+    fn queued_index_past_the_sequence_goes_to_the_next_block() {
+        let (mut engine, commands, status) = play_sequence(vec![0, 1, 2]);
+        run(&mut engine, 50);
+        commands
+            .send(EngineCommand::QueueSequenceIndex(Some(9)))
+            .unwrap();
+        run(&mut engine, 200);
+        assert_eq!(status.sequence_index(), 1);
     }
 
     #[test]
