@@ -3,7 +3,8 @@
 OctaMEDIC keeps the settings that aren't part of a song in `config.toml`. It's written with the
 defaults the first time the app starts, and saved again whenever you change a setting in the app,
 so you rarely need to edit it by hand. Close the app before you do, or it may write over your
-changes.
+changes. Whenever the app or the configurer saves, it rewrites the file, so comments in it are not
+kept, and the app only keeps the settings it knows about.
 
 ## The easiest way to change settings
 
@@ -24,7 +25,8 @@ Some things to know:
   start button is greyed out, and everything else still works.
 - If `config.toml` is broken, it says so and offers to start from the defaults. The old file is
   kept as `config.toml.bak`.
-- Saving only changes the settings you changed: everything else in the file stays as it was.
+- Saving only changes the settings you changed: every other setting in the file stays as it was.
+  The file is written out again, though, so comments in it are not kept.
 - It doesn't change the keyboard shortcuts yet, and it can't reorder the screen filters or change
   their values, only turn them on and off. Edit the file for those.
 
@@ -174,13 +176,12 @@ if this is `false`.
 Alt key; on a Mac Ctrl+Cmd+F works too) switches between fullscreen and a window while it runs, and
 the choice is saved, so it's how it starts next time.
 
-Fullscreen changes the monitor to the lowest resolution it has that holds the whole screen (640x512
-or more), at the same refresh rate as the desktop if it can, and your monitor or graphics card
-scales the picture up. That's much less for the computer to draw than a big window, which helps on
-slow machines. If the monitor has no mode that big, or won't take it, it uses a borderless window
-over the desktop instead, and so does Wayland, which has no way to change the resolution: on
-Wayland fullscreen uses your desktop resolution. The crash log says which one was used. If the monitor is left at the
-wrong resolution after a crash, see [SUPPORT.md](SUPPORT.md#my-monitor-stays-at-a-low-resolution-after-fullscreen).
+Fullscreen switches the monitor to the lowest resolution it has that holds the whole screen
+(640x512 or more) and lets the monitor scale the picture, which is less for the computer to draw.
+Where that isn't possible it uses a borderless window over the desktop instead: on Wayland, which
+can't change the resolution, and when the monitor has no mode that big or refuses it. The crash log
+says which one was used. If the monitor is left at the wrong resolution after a crash, see
+[SUPPORT.md](SUPPORT.md#my-monitor-stays-at-a-low-resolution-after-fullscreen).
 
 ### `[input]`
 

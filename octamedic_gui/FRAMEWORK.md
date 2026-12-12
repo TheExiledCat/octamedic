@@ -124,15 +124,11 @@ fits to it (dragging a corner, the one that changed more wins), staying on the m
 Alt+Enter (left Alt only: right Alt is the Amiga key, which counts as Amiga and not as Alt) is
 `MainAction::ToggleFullscreen`, and Ctrl+Cmd+F too on a Mac. `AppState` only notes the press; `App`
 asks the window, once a frame (`follow_fullscreen`), so both runners get it through `Host::window`.
-`app/fullscreen.rs` picks the video mode: of the current monitor's modes that hold the screen at 1x
-(640x512 for PAL and NTSC alike), the one with the desktop's refresh rate, then 32 bit colour, then
-the fewest pixels, then the shape closest to 4:3 or the monitor's. With none that fit, and on
-Wayland, which ignores `Fullscreen::Exclusive`, it's `Fullscreen::Borderless`. winit on Windows
-panics if the mode change fails, so on Windows the picked mode is tried with `CDS_TEST` first and
-a refused one gets `Borderless` too. Leaving fullscreen is what puts the monitor's mode back, so
-the runners call `fullscreen::leave` on every way out. `fullscreen` in `config.toml` is the state
-wanted: the key flips it, and it's set to `false` if the window is found out of fullscreen a
-second after it was asked to go in (the window manager can do that).
+The flow is `AppState` (the `fullscreen` setting and the toggle) to `App::follow_fullscreen` to
+the runner's window. `app/fullscreen.rs` has the rest: how the video mode is ranked, the
+borderless fallbacks and `fullscreen::leave`, which the runners call on every way out.
+`fullscreen` in `config.toml` is the state wanted: the key flips it, and it's set to `false` only
+if the window was seen in fullscreen and then found out of it.
 
 Ctrl+F11 opens the screen filters (`app/screen_filters.rs`), a list of rustuition's filters in the
 order they run (scanlines, chroma, VHS wobble, colour, curvature, vignette and noise), with Toggle

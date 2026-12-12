@@ -302,9 +302,9 @@ crashes or is killed while it's fullscreen, the monitor may stay at the low reso
 
 - On Linux with X11, run `xrandr --auto` in a terminal to put every monitor back to its preferred
   mode.
-- On Windows the resolution comes back when the program ends. If it doesn't, right-click the
+- On Windows the resolution should come back when the program ends. If it doesn't, right-click the
   desktop, open Display settings and pick your monitor's resolution again.
-- On a Mac it comes back when the program ends.
+- On a Mac this has not been tested.
 
 A few more things about fullscreen:
 
@@ -316,12 +316,9 @@ A few more things about fullscreen:
   "scaling: preserve aspect ratio") setting in the graphics driver's control panel or the
   monitor's menu to get black bars at the sides instead.
 - Alt+Enter is the left Alt key only. The right Alt is the Amiga key, and Amiga+Enter does nothing.
-- On Windows, Alt+Tab doesn't take OctaMEDIC out of fullscreen, and its window may stay on top of
-  the other programs. Press Alt+Enter, or the Windows key, to get out of it. If that's a problem for
-  you, please report it.
-- On a Mac, the window's green button makes macOS's own fullscreen, which doesn't change the
-  resolution and isn't what Alt (Option)+Enter and Ctrl+Cmd+F do. In the low resolution mode macOS
-  hides the menu bar and the Dock, and Cmd+Tab doesn't switch programs.
+- On a Mac the window's green button makes macOS's own fullscreen, which doesn't change the
+  resolution and isn't what Alt (Option)+Enter and Ctrl+Cmd+F do. Fullscreen on a Mac has not been
+  tested.
 
 ### The screen looks blurry, curved or noisy
 

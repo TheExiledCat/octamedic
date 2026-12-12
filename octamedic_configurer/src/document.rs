@@ -1,4 +1,4 @@
-use octamedic_config::{Config, unset_settings};
+use octamedic_config::{Config, OMITTED_WHEN_UNSET};
 use toml::{Value, value::Table};
 
 /// The screen filters have their own section, so they aren't listed with the plain settings.
@@ -17,11 +17,12 @@ pub struct Document {
 
 impl Document {
     pub fn new(config: &Config, file: Option<&Table>) -> Self {
-        let Ok(Value::Table(table)) = Value::try_from(config) else {
-            panic!("Config always serializes to a table");
+        let table = match Value::try_from(config) {
+            Ok(Value::Table(table)) => table,
+            _ => unreachable!("Config always serializes to a table"),
         };
         let mut document = Self { table };
-        for (key, value) in unset_settings() {
+        for (key, value) in OMITTED_WHEN_UNSET {
             if let (Some(section), _) = split(key) {
                 document
                     .table
@@ -29,7 +30,7 @@ impl Document {
                     .or_insert_with(|| Value::Table(Table::new()));
             }
             if document.get(key).is_none() {
-                document.set(key, value);
+                document.set(key, value.clone());
             }
         }
         if let Some(file) = file {
@@ -57,14 +58,14 @@ impl Document {
         }
     }
 
-    pub fn table(&self) -> &Table {
+    pub(crate) fn table(&self) -> &Table {
         return &self.table;
     }
 
     /// What `Config` would write: without the unset settings that are still unset.
-    pub fn as_written(&self) -> Table {
+    pub(crate) fn as_written(&self) -> Table {
         let mut table = self.table.clone();
-        for (key, unset) in unset_settings() {
+        for (key, unset) in OMITTED_WHEN_UNSET {
             if self.get(key) == unset.as_ref() {
                 remove(&mut table, key);
             }
@@ -82,7 +83,7 @@ impl Document {
 
     /// The keys of the settings to list, like `graphics` and `output.preview_gain`.
     pub fn keys(&self) -> Vec<String> {
-        let unset: Vec<_> = unset_settings().into_iter().map(|(key, _)| key).collect();
+        let unset: Vec<&str> = OMITTED_WHEN_UNSET.iter().map(|(key, _)| *key).collect();
         let mut keys = listed(None, &self.table, &unset);
         for (name, value) in &self.table {
             if let Value::Table(section) = value {
@@ -264,7 +265,7 @@ mod tests {
 
     #[test]
     fn every_setting_config_writes_is_listed_and_described() {
-        // a field that Config leaves out when unset has to be in unset_settings to be listed
+        // a field that Config leaves out when unset has to be in OMITTED_WHEN_UNSET to be listed
         let default = Document::new(&Config::default(), None).keys();
         let mut full = Document::new(&everything_set(), None).keys();
         full.sort();

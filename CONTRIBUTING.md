@@ -76,7 +76,7 @@ Branch off `main` and say in the PR what changed and why.
   so the app and the configurer share one definition.
 - **If `Config` leaves it out of the file** while it's unset (an `Option` that's `None`, or a
   `skip_serializing_if`), the configurer can't see it in the serialized config. Add it to
-  `unset_settings` in the same file, in the order `Config` declares it, with what it is when unset.
+  `OMITTED_WHEN_UNSET` in the same file, in the order `Config` declares it, with what it is when unset.
   That test fails if it's missing.
 - **The docs:** [docs/CONFIG.md](docs/CONFIG.md), and [docs/SUPPORT.md](docs/SUPPORT.md) if it helps
   someone whose app won't start.

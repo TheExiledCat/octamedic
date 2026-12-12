@@ -16,8 +16,9 @@ pub fn read_table(path: &Path) -> Option<Table> {
 
 /// Writes what changed between `saved` and `live` into the file as it is now, so the keys that
 /// weren't touched, like the ones Config doesn't know, stay as they were. A file that's missing or
-/// isn't TOML is written whole.
+/// isn't TOML is written whole, and one that can't be read at all is kept as a .bak first.
 pub fn save_changes(path: &Path, saved: &Document, live: &Document) -> io::Result<()> {
+    let unreadable = path.exists() && fs::read_to_string(path).is_err();
     let table = match read_table(path) {
         Some(mut table) => {
             apply_changes(&mut table, saved.table(), live.table());
@@ -30,6 +31,9 @@ pub fn save_changes(path: &Path, saved: &Document, live: &Document) -> io::Resul
     // the app moves a file it can't read aside, so one it would refuse isn't written
     toml::from_str::<Config>(&text)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if unreadable {
+        fs::rename(path, path.with_extension("toml.bak"))?;
+    }
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -244,6 +248,19 @@ radius = 2.0
         fs::write(&path, "not [ toml").unwrap();
         let document = Document::new(&Config::default(), None);
         save_changes(&path, &document, &document).unwrap();
+        assert_eq!(Config::load_from_path(&path).0, Config::default());
+    }
+
+    #[test]
+    fn a_file_that_cant_be_read_is_kept_before_it_is_written_over() {
+        let path = file("unreadable");
+        fs::write(&path, [0x76, 0xff, 0xfe, 0x0a]).unwrap();
+        let document = Document::new(&Config::default(), None);
+        save_changes(&path, &document, &document).unwrap();
+        assert_eq!(
+            fs::read(path.with_extension("toml.bak")).unwrap(),
+            [0x76, 0xff, 0xfe, 0x0a]
+        );
         assert_eq!(Config::load_from_path(&path).0, Config::default());
     }
 

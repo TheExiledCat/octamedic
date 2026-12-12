@@ -1,7 +1,6 @@
 use std::{
     cmp::Reverse,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
 };
 
 use ggez::winit::{
@@ -15,13 +14,11 @@ use crate::{app::screen, crash_log};
 // size in pixels, refresh rate in millihertz and bit depth
 type ModeSpec = ([u32; 2], u32, u16);
 
-// 59.94 Hz and 60 Hz are the same rate to anyone, and the desktop and the low modes often
-// disagree by that much
+// 59.94 Hz and 60 Hz count as the same rate
 const SAME_REFRESH: u32 = 500;
-// how long the window gets to show it's in fullscreen before that counts as the system having
-// taken it out: Wayland only says so once the compositor has answered
-const SETTLE: Duration = Duration::from_secs(1);
 const FOUR_BY_THREE: f32 = 4.0 / 3.0;
+// shapes are compared in steps of a thousandth
+const SHAPE_STEPS: f32 = 1000.0;
 
 /// The pixels the whole screen takes at 1x, which is what the monitor's mode has to hold.
 pub fn screen_pixels(video: VideoStandard) -> [u32; 2] {
@@ -51,7 +48,7 @@ fn pick_mode(
             distance > SAME_REFRESH,
             depth != 32,
             size[0] as u64 * size[1] as u64,
-            (off_shape * 1000.0) as u32,
+            (off_shape * SHAPE_STEPS) as u32,
             distance,
             size,
             Reverse(refresh),
@@ -88,20 +85,21 @@ enum Applied {
 /// the mode is picked again if the screen needs another size, but not every frame.
 pub struct FullscreenState {
     applied: Applied,
-    asked_at: Instant,
+    // the window has been seen in fullscreen since it was last asked
+    confirmed: bool,
 }
 
 impl Default for FullscreenState {
     fn default() -> Self {
         return Self {
             applied: Applied::Windowed,
-            asked_at: Instant::now(),
+            confirmed: false,
         };
     }
 }
 
 impl FullscreenState {
-    pub fn step(&mut self, wanted: bool, needed: [u32; 2], now: Instant) -> Option<FullscreenStep> {
+    pub fn step(&mut self, wanted: bool, needed: [u32; 2]) -> Option<FullscreenStep> {
         let target = match wanted {
             true => Applied::Fullscreen(needed),
             false => Applied::Windowed,
@@ -110,7 +108,7 @@ impl FullscreenState {
             return None;
         }
         self.applied = target;
-        self.asked_at = now;
+        self.confirmed = false;
         return Some(match wanted {
             true => FullscreenStep::Enter,
             false => FullscreenStep::Leave,
@@ -118,13 +116,21 @@ impl FullscreenState {
     }
 
     /// Whether the window is out of the fullscreen it was asked for, which the system can do
-    /// without being asked. Once that's said the window counts as not asked for anything.
-    pub fn left_by_system(&mut self, in_fullscreen: bool, now: Instant) -> bool {
-        let asked_for_fullscreen = matches!(self.applied, Applied::Fullscreen(_));
-        if in_fullscreen || !asked_for_fullscreen || now < self.asked_at + SETTLE {
+    /// without being asked. A request the window was never seen to take up doesn't count, so a
+    /// slow or refused mode change can't pass for the user leaving.
+    pub fn left_by_system(&mut self, in_fullscreen: bool) -> bool {
+        if !matches!(self.applied, Applied::Fullscreen(_)) {
+            return false;
+        }
+        if in_fullscreen {
+            self.confirmed = true;
+            return false;
+        }
+        if !self.confirmed {
             return false;
         }
         self.applied = Applied::Windowed;
+        self.confirmed = false;
         return true;
     }
 }
@@ -398,51 +404,64 @@ mod tests {
 
     #[test]
     fn it_asks_once_per_change() {
-        let now = Instant::now();
         let mut fullscreen = FullscreenState::default();
-        assert_eq!(fullscreen.step(false, SCREEN, now), None);
-        assert_eq!(
-            fullscreen.step(true, SCREEN, now),
-            Some(FullscreenStep::Enter)
-        );
-        assert_eq!(fullscreen.step(true, SCREEN, now), None);
-        assert_eq!(
-            fullscreen.step(false, SCREEN, now),
-            Some(FullscreenStep::Leave)
-        );
-        assert_eq!(fullscreen.step(false, SCREEN, now), None);
+        assert_eq!(fullscreen.step(false, SCREEN), None);
+        assert_eq!(fullscreen.step(true, SCREEN), Some(FullscreenStep::Enter));
+        assert_eq!(fullscreen.step(true, SCREEN), None);
+        assert_eq!(fullscreen.step(false, SCREEN), Some(FullscreenStep::Leave));
+        assert_eq!(fullscreen.step(false, SCREEN), None);
     }
 
     #[test]
     fn a_new_screen_size_picks_the_mode_again() {
-        let now = Instant::now();
         let mut fullscreen = FullscreenState::default();
+        assert_eq!(fullscreen.step(true, SCREEN), Some(FullscreenStep::Enter));
         assert_eq!(
-            fullscreen.step(true, SCREEN, now),
+            fullscreen.step(true, [640, 400]),
             Some(FullscreenStep::Enter)
         );
-        assert_eq!(
-            fullscreen.step(true, [640, 400], now),
-            Some(FullscreenStep::Enter)
-        );
-        assert_eq!(fullscreen.step(true, [640, 400], now), None);
+        assert_eq!(fullscreen.step(true, [640, 400]), None);
     }
 
     #[test]
-    fn the_system_taking_the_window_out_is_noticed_once_it_has_had_time_to_get_in() {
-        let now = Instant::now();
-        let later = now + SETTLE;
+    fn the_system_taking_the_window_out_is_noticed_once_it_was_seen_in() {
         let mut fullscreen = FullscreenState::default();
-        assert!(!fullscreen.left_by_system(false, later));
-        fullscreen.step(true, SCREEN, now);
-        assert!(!fullscreen.left_by_system(true, later));
-        assert!(!fullscreen.left_by_system(false, now));
-        assert!(fullscreen.left_by_system(false, later));
-        assert!(!fullscreen.left_by_system(false, later));
-        assert_eq!(fullscreen.step(false, SCREEN, later), None);
-        assert_eq!(
-            fullscreen.step(true, SCREEN, later),
-            Some(FullscreenStep::Enter)
-        );
+        assert!(!fullscreen.left_by_system(false));
+        fullscreen.step(true, SCREEN);
+        assert!(!fullscreen.left_by_system(true));
+        assert!(fullscreen.left_by_system(false));
+        assert!(!fullscreen.left_by_system(false));
+        assert_eq!(fullscreen.step(false, SCREEN), None);
+        assert_eq!(fullscreen.step(true, SCREEN), Some(FullscreenStep::Enter));
+    }
+
+    #[test]
+    fn a_request_that_never_took_effect_is_not_the_system_leaving() {
+        let mut fullscreen = FullscreenState::default();
+        fullscreen.step(true, SCREEN);
+        for _ in 0..100 {
+            assert!(!fullscreen.left_by_system(false));
+        }
+        // still wanted, so it isn't asked again either
+        assert_eq!(fullscreen.step(true, SCREEN), None);
+    }
+
+    #[test]
+    fn a_slow_mode_change_is_waited_for() {
+        let mut fullscreen = FullscreenState::default();
+        fullscreen.step(true, SCREEN);
+        assert!(!fullscreen.left_by_system(false));
+        assert!(!fullscreen.left_by_system(false));
+        assert!(!fullscreen.left_by_system(true));
+        assert!(fullscreen.left_by_system(false));
+    }
+
+    #[test]
+    fn asking_again_needs_a_new_confirmation() {
+        let mut fullscreen = FullscreenState::default();
+        fullscreen.step(true, SCREEN);
+        fullscreen.left_by_system(true);
+        fullscreen.step(true, [640, 400]);
+        assert!(!fullscreen.left_by_system(false));
     }
 }

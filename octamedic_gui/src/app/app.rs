@@ -236,18 +236,18 @@ impl App {
     }
 
     fn follow_fullscreen(&mut self, window: &Window) {
-        let now = Instant::now();
         if self
             .fullscreen
-            .left_by_system(window.fullscreen().is_some(), now)
+            .left_by_system(window.fullscreen().is_some())
         {
             self.state.set_fullscreen(false);
         }
         if self.state.take_fullscreen_toggle() {
             self.state.set_fullscreen(!self.state.fullscreen());
         }
+        let wanted = self.state.fullscreen();
         let needed = fullscreen::screen_pixels(self.video);
-        match self.fullscreen.step(self.state.fullscreen(), needed, now) {
+        match self.fullscreen.step(wanted, needed) {
             Some(FullscreenStep::Enter) => fullscreen::enter(window, needed),
             Some(FullscreenStep::Leave) => fullscreen::leave(window),
             None => {}

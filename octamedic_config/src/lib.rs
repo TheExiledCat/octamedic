@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 mod settings;
 
 pub use settings::{
-    NO_DESCRIPTION, SettingDescription, SettingEditor, describe_setting, unset_settings,
+    NO_DESCRIPTION, OMITTED_WHEN_UNSET, SettingDescription, SettingEditor, describe_setting,
 };
 
 pub const FOLDER_ROOT_NAME: &str = "octamedic";

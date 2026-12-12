@@ -30,8 +30,7 @@ pub struct SettingDescription {
     pub editor: Option<SettingEditor>,
 }
 
-/// What a setting does and how it's changed, by its key as it is in `config.toml`: `graphics`, or
-/// `output.preview_gain` for a key in a section. A key that isn't here gets `NO_DESCRIPTION`.
+/// What a setting does and how it's changed, by its key like `output.preview_gain`.
 pub fn describe_setting(key: &str) -> SettingDescription {
     let (text, editor) = match key {
         "video" => (
@@ -108,17 +107,15 @@ fn range([low, high]: [f32; 2]) -> SettingEditor {
     return SettingEditor::Range { low, high };
 }
 
-/// The settings `Config` leaves out of the file while they have no value, so writing a `Config`
-/// doesn't list them, and what each one is then. Keep them in the order `Config` declares them.
-pub fn unset_settings() -> Vec<(&'static str, Option<Value>)> {
-    return vec![
-        ("input.device", None),
-        ("output.device", None),
-        ("midi.offset_ms", Some(Value::Integer(0))),
-        ("midi.input", None),
-        ("midi.output", None),
-    ];
-}
+/// The settings `Config` leaves out of the file while they have no value, and what each one is
+/// then. Keep them in the order `Config` declares them.
+pub const OMITTED_WHEN_UNSET: &[(&str, Option<Value>)] = &[
+    ("input.device", None),
+    ("output.device", None),
+    ("midi.offset_ms", Some(Value::Integer(0))),
+    ("midi.input", None),
+    ("midi.output", None),
+];
 
 #[cfg(test)]
 mod tests {
