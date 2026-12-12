@@ -1,4 +1,8 @@
-use std::array;
+use std::{
+    array,
+    fmt::{self, Write},
+    ops::Range,
+};
 
 use mmd::utility::note::SEMITONES_PER_OCTAVE;
 use octamedic_core::{
@@ -48,6 +52,8 @@ const LINE_NUMBER_CHARS: i32 = 4;
 
 const NOTE_CHARS: i32 = 3;
 const HOLD_TEXT: &str = "-|-";
+// note, instrument, command and value
+const TRACK_TEXT_CHARS: usize = 9;
 // puts in a hold like Enter does
 const HOLD_KEY: char = 'a';
 const NUMBER_KEYS: [KeyCode; 10] = [
@@ -130,6 +136,7 @@ impl Action for EditorAction {}
 pub struct BlockEditor {
     keys: Keymap<EditorAction>,
     oscilloscopes: [Oscilloscope; SCOPE_CHANNELS],
+    ink: ScopeInk,
     meters: [VuMeter; SCOPE_CHANNELS],
     clickable: Clickable,
     area: Rect,
@@ -195,6 +202,7 @@ impl BlockEditor {
         return Self {
             keys,
             oscilloscopes: array::from_fn(|_| Oscilloscope::new(SCOPE_SAMPLES)),
+            ink: ScopeInk::default(),
             meters: array::from_fn(|_| VuMeter::default()),
             clickable: Clickable::default(),
             area: Rect::default(),
@@ -333,10 +341,14 @@ impl BlockEditor {
         let text = |painter: &mut Painter, column: i32, text: &str| {
             layout.text(painter, column, y, text, pen);
         };
-        text(painter, 0, &format!("{line:03}"));
+        let mut number = StackText::<20>::new();
+        let _ = write!(number, "{line:03}");
+        text(painter, 0, number.as_str());
         let cells = pattern.lines[line].tracks.iter();
         for (index, cell) in cells.take(layout.tracks).enumerate() {
-            text(painter, layout.track_column(index), &track_text(cell));
+            let mut cell_text = StackText::<TRACK_TEXT_CHARS>::new();
+            let _ = write_track_text(&mut cell_text, cell);
+            text(painter, layout.track_column(index), cell_text.as_str());
         }
     }
 
@@ -463,24 +475,53 @@ impl BlockEditor {
         area: Rect,
         painter: &mut Painter,
     ) {
+        let scopes = state.is_playing() && state.active_meters().scopes;
+        if scopes {
+            self.prepare_ink(state.cursor.line, pattern, layout, area);
+        }
         for index in 0..layout.tracks.min(SCOPE_CHANNELS) {
-            let track = index;
-            if state.is_playing() && state.active_meters().scopes {
-                let scope = scope_area(area, index);
-                for run in self.oscilloscopes[track].runs(scope) {
-                    painter.fill(run, pens::PINK);
-                    let text_line = ((run.y - area.y) % CHAR_HEIGHT) as usize;
-                    for under in layout.tracks_under(run.x, run.right()) {
-                        let line = state.cursor.line;
-                        if let Some(cell) = cell_at(pattern, line, area, run.y, under) {
-                            let column = layout.track_column(under);
-                            blend_text(&track_text(cell), column, text_line, layout, run, painter);
-                        }
-                    }
-                }
+            if scopes {
+                self.paint_scope(index, layout, area, painter);
             }
             if state.active_meters().vu {
-                self.meters[track].render(state, meter_area(layout, area, index), painter);
+                self.meters[index].render(state, meter_area(layout, area, index), painter);
+            }
+        }
+    }
+
+    // the text under the scopes is the same for every run on a row, so its ink is worked out once
+    // a frame instead of once per run
+    fn prepare_ink(
+        &mut self,
+        cursor_line: usize,
+        pattern: &OctamedicPattern,
+        layout: &Layout,
+        area: Rect,
+    ) {
+        let under = (0..layout.tracks.min(SCOPE_CHANNELS)).map(|index| {
+            let scope = scope_area(area, index);
+            return layout.tracks_under(scope.x, scope.right());
+        });
+        let (mut first, mut end) = (usize::MAX, 0);
+        for tracks in under {
+            first = first.min(tracks.start);
+            end = end.max(tracks.end);
+        }
+        let tracks = first..end.max(first);
+        let top = scope_area(area, 0).y;
+        let rows = (top - area.y) / CHAR_HEIGHT..(area.h - 1) / CHAR_HEIGHT + 1;
+        self.ink
+            .fill(cursor_line, pattern, layout, area, rows, tracks);
+    }
+
+    fn paint_scope(&self, index: usize, layout: &Layout, area: Rect, painter: &mut Painter) {
+        let scope = scope_area(area, index);
+        for run in self.oscilloscopes[index].runs(scope) {
+            painter.fill(run, pens::PINK);
+            let row = (run.y - area.y) / CHAR_HEIGHT;
+            let text_line = ((run.y - area.y) % CHAR_HEIGHT) as usize;
+            for under in layout.tracks_under(run.x, run.right()) {
+                blend_ink(self.ink.spans(row, under, text_line), run, painter);
             }
         }
     }
@@ -797,11 +838,14 @@ impl Layout {
     }
 
     // `(start, length)` of the ink on `line`, on the screen
-    fn ink(&self, column: i32, text: &str, line: usize) -> Vec<(i32, i32)> {
+    fn ink<'a>(
+        &self,
+        column: i32,
+        text: &'a str,
+        line: usize,
+    ) -> impl Iterator<Item = (i32, i32)> + 'a {
         let x = self.column_x(column);
-        return (self.font.ink(text, line))
-            .map(|(start, width)| (x + start, width))
-            .collect();
+        return (self.font.ink(text, line)).map(move |(start, width)| (x + start, width));
     }
 
     fn track_column(&self, track: usize) -> i32 {
@@ -959,21 +1003,20 @@ fn type_digit(
 }
 
 pub fn note_text(note: u8) -> String {
+    let mut text = String::new();
+    let _ = write_note(&mut text, note);
+    return text;
+}
+
+fn write_note(out: &mut impl Write, note: u8) -> fmt::Result {
     if note == 0 {
-        return "---".to_string();
+        return out.write_str("---");
     }
     let index = note as usize - 1;
     let semitones = SEMITONES_PER_OCTAVE as usize;
     let octave = std::char::from_digit((index / semitones + 1) as u32, OCTAVE_RADIX).unwrap_or('?');
-    return format!(
-        "{}{}",
-        NOTE_NAMES[index % semitones],
-        octave.to_ascii_uppercase()
-    );
-}
-
-fn instrument_text(instrument: u8) -> String {
-    return base32::format(instrument as u32, 2, ' ');
+    out.write_str(NOTE_NAMES[index % semitones])?;
+    return out.write_char(octave.to_ascii_uppercase());
 }
 
 // where it goes for 4 tracks, whatever the block has
@@ -1006,15 +1049,8 @@ fn cell_at(
 
 // OctaMED ORs the scope bitplanes into the screen, dots over text go the paler pink like the
 // cursor
-fn blend_text(
-    text: &str,
-    column: i32,
-    line: usize,
-    layout: &Layout,
-    run: Rect,
-    painter: &mut Painter,
-) {
-    for (start, width) in layout.ink(column, text, line) {
+fn blend_ink(ink: &[(i32, i32)], run: Rect, painter: &mut Painter) {
+    for &(start, width) in ink {
         let left = start.max(run.x);
         let right = (start + width).min(run.x + run.w);
         if left < right {
@@ -1024,21 +1060,117 @@ fn blend_text(
 }
 
 // no note but an instrument is a hold, which keeps the note before going
-fn note_column_text(cell: &OctamedicPatternTrack) -> String {
+fn write_track_text(out: &mut impl Write, cell: &OctamedicPatternTrack) -> fmt::Result {
     if cell.note.value == 0 && cell.instrument_id.0 != 0 {
-        return HOLD_TEXT.to_owned();
+        out.write_str(HOLD_TEXT)?;
+    } else {
+        write_note(out, cell.note.value)?;
     }
-    return note_text(cell.note.value);
+    let instrument = cell.instrument_id.0 as u32;
+    let base = base32::BASE as u32;
+    out.write_char(if instrument < base {
+        ' '
+    } else {
+        base32::digit(instrument / base)
+    })?;
+    out.write_char(base32::digit(instrument))?;
+    return write!(out, "{:02X}{:02X}", cell.command_id.0, cell.command_value);
 }
 
-fn track_text(cell: &OctamedicPatternTrack) -> String {
-    return format!(
-        "{}{}{:02X}{:02X}",
-        note_column_text(cell),
-        instrument_text(cell.instrument_id.0),
-        cell.command_id.0,
-        cell.command_value
-    );
+// text on the stack, for what's drawn in bulk every frame
+struct StackText<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackText<N> {
+    fn new() -> Self {
+        return Self {
+            bytes: [0; N],
+            len: 0,
+        };
+    }
+
+    fn as_str(&self) -> &str {
+        return std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default();
+    }
+}
+
+impl<const N: usize> Write for StackText<N> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end = self.len + text.len();
+        if end > N {
+            return Err(fmt::Error);
+        }
+        self.bytes[self.len..end].copy_from_slice(text.as_bytes());
+        self.len = end;
+        return Ok(());
+    }
+}
+
+// the ink of every cell a scope can reach, one glyph line at a time
+#[derive(Default)]
+struct ScopeInk {
+    first_row: i32,
+    first_track: usize,
+    tracks: usize,
+    spans: Vec<(i32, i32)>,
+    // into `spans`, by row, then track, then glyph line
+    ranges: Vec<Range<usize>>,
+}
+
+impl ScopeInk {
+    fn fill(
+        &mut self,
+        cursor_line: usize,
+        pattern: &OctamedicPattern,
+        layout: &Layout,
+        area: Rect,
+        rows: Range<i32>,
+        tracks: Range<usize>,
+    ) {
+        self.spans.clear();
+        self.ranges.clear();
+        self.first_row = rows.start;
+        self.first_track = tracks.start;
+        self.tracks = tracks.end.saturating_sub(tracks.start);
+        if self.tracks == 0 {
+            return;
+        }
+        for row in rows {
+            let y = area.y + row * CHAR_HEIGHT;
+            for track in tracks.clone() {
+                let mut text = StackText::<TRACK_TEXT_CHARS>::new();
+                let cell = cell_at(pattern, cursor_line, area, y, track);
+                if let Some(cell) = cell {
+                    let _ = write_track_text(&mut text, cell);
+                }
+                let column = layout.track_column(track);
+                for line in 0..CHAR_HEIGHT as usize {
+                    let start = self.spans.len();
+                    self.spans.extend(layout.ink(column, text.as_str(), line));
+                    self.ranges.push(start..self.spans.len());
+                }
+            }
+        }
+    }
+
+    fn spans(&self, row: i32, track: usize, line: usize) -> &[(i32, i32)] {
+        let Some(track) = track
+            .checked_sub(self.first_track)
+            .filter(|&t| t < self.tracks)
+        else {
+            return &[];
+        };
+        let Ok(row) = usize::try_from(row - self.first_row) else {
+            return &[];
+        };
+        let index = (row * self.tracks + track) * CHAR_HEIGHT as usize + line;
+        return match self.ranges.get(index) {
+            Some(range) => &self.spans[range.clone()],
+            None => &[],
+        };
+    }
 }
 
 #[cfg(test)]
@@ -1053,7 +1185,7 @@ mod tests {
         },
         engine::handle::EngineHandle,
     };
-    use rustuition::target::{RenderTarget, Rgba};
+    use rustuition::target::{Framebuffer, RenderTarget, Rgba};
 
     use super::*;
     use crate::{
@@ -1063,6 +1195,147 @@ mod tests {
 
     fn state() -> AppState {
         return AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+    }
+
+    // the allocating versions the drawing used to call
+    fn note_column_text(cell: &OctamedicPatternTrack) -> String {
+        if cell.note.value == 0 && cell.instrument_id.0 != 0 {
+            return HOLD_TEXT.to_owned();
+        }
+        return note_text(cell.note.value);
+    }
+
+    fn instrument_text(instrument: u8) -> String {
+        return base32::format(instrument as u32, 2, ' ');
+    }
+
+    fn track_text(cell: &OctamedicPatternTrack) -> String {
+        return format!(
+            "{}{}{:02X}{:02X}",
+            note_column_text(cell),
+            instrument_text(cell.instrument_id.0),
+            cell.command_id.0,
+            cell.command_value
+        );
+    }
+
+    fn written(cell: &OctamedicPatternTrack) -> String {
+        let mut text = StackText::<TRACK_TEXT_CHARS>::new();
+        write_track_text(&mut text, cell).unwrap();
+        return text.as_str().to_owned();
+    }
+
+    #[test]
+    fn written_cell_text_matches_the_formatted() {
+        let notes = (0..=u8::MAX).filter(|&note| note <= 96 || note == u8::MAX);
+        let instruments = [0, 1, 9, 10, 31, 32, 33, 100, 255];
+        let commands = [(0, 0), (0x0C, 0x34), (0x0F, 0xFF), (0xFF, 0x01)];
+        for note in notes {
+            for instrument in instruments {
+                for (command_id, command_value) in commands {
+                    let cell = OctamedicPatternTrack {
+                        note: OctamedicNote { value: note },
+                        instrument_id: InstrumentId(instrument),
+                        command_id: CommandId(command_id),
+                        command_value,
+                    };
+                    assert_eq!(written(&cell), track_text(&cell), "{cell:?}");
+                }
+            }
+        }
+        assert_eq!(written(&OctamedicPatternTrack::new()), "--- 00000");
+    }
+
+    #[test]
+    fn line_numbers_are_padded_to_three() {
+        let mut number = StackText::<20>::new();
+        write!(number, "{:03}", 7).unwrap();
+        assert_eq!(number.as_str(), "007");
+    }
+
+    // what render_scopes did per run: format and collect the ink again for every track under it
+    fn paint_scope_per_run(
+        scope: &Oscilloscope,
+        index: usize,
+        cursor_line: usize,
+        pattern: &OctamedicPattern,
+        layout: &Layout,
+        area: Rect,
+        painter: &mut Painter,
+    ) {
+        for run in scope.runs(scope_area(area, index)) {
+            painter.fill(run, pens::PINK);
+            let text_line = ((run.y - area.y) % CHAR_HEIGHT) as usize;
+            for under in layout.tracks_under(run.x, run.right()) {
+                let Some(cell) = super::cell_at(pattern, cursor_line, area, run.y, under) else {
+                    continue;
+                };
+                let column = layout.track_column(under);
+                let text = track_text(cell);
+                let ink: Vec<(i32, i32)> = layout.ink(column, &text, text_line).collect();
+                for (start, width) in ink {
+                    let left = start.max(run.x);
+                    let right = (start + width).min(run.x + run.w);
+                    if left < right {
+                        let rect = Rect::new(left, run.y, right - left, run.h);
+                        painter.fill(rect, pens::BLUSH);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scopes_paint_the_same_pixels_as_per_run_formatting() {
+        let area = Rect::new(0, 77, 640, 120);
+        for tracks in [4, 8] {
+            let mut state = state();
+            for track in 0..tracks {
+                for line in 0..20 {
+                    let note = (line * 5 + track * 3) as u8 % 40;
+                    state.edit_track(line, track, |cell| *cell = filled(note));
+                }
+            }
+            state.cursor.line = 3;
+            let pattern = state.active_pattern().unwrap().clone();
+            let layout = Layout::new(area, pattern.track_count());
+            let mut editor = BlockEditor::new();
+            for (channel, scope) in editor.oscilloscopes.iter_mut().enumerate() {
+                let wave: Vec<i8> = (0..200)
+                    .map(|i| ((i * (channel as i32 + 3) * 7) % 256 - 128) as i8)
+                    .collect();
+                scope.show(&wave);
+            }
+
+            let mut expected = Framebuffer::new(640, 256);
+            let mut actual = Framebuffer::new(640, 256);
+            let mut empty = Framebuffer::new(640, 256);
+            let mut painter = Painter::new(&mut expected, &state.palette);
+            for index in 0..layout.tracks.min(SCOPE_CHANNELS) {
+                let scope = &editor.oscilloscopes[index];
+                paint_scope_per_run(scope, index, 3, &pattern, &layout, area, &mut painter);
+            }
+            let mut painter = Painter::new(&mut actual, &state.palette);
+            editor.prepare_ink(3, &pattern, &layout, area);
+            for index in 0..layout.tracks.min(SCOPE_CHANNELS) {
+                editor.paint_scope(index, &layout, area, &mut painter);
+            }
+            assert_ne!(
+                expected.pixels(),
+                empty.pixels(),
+                "{tracks} tracks painted nothing"
+            );
+            let blush = Painter::new(&mut empty, &state.palette).color(pens::BLUSH);
+            let blush = [blush.r, blush.g, blush.b];
+            assert!(
+                expected.pixels().contains(&blush),
+                "{tracks} tracks: no text blended"
+            );
+            assert!(
+                expected.pixels() == actual.pixels(),
+                "{tracks} tracks differ"
+            );
+        }
     }
 
     #[derive(Default)]
@@ -1238,7 +1511,8 @@ mod tests {
         let mut painter = Painter::new(&mut fills, &palette);
         let layout = Layout::new(Rect::new(0, 0, 640, 100), 4);
         let ink: Vec<(i32, i32)> = fonts::EDITOR.ink("0", 0).collect();
-        blend_text("0", 0, 0, &layout, Rect::new(0, 50, 16, 1), &mut painter);
+        let spans: Vec<(i32, i32)> = layout.ink(0, "0", 0).collect();
+        blend_ink(&spans, Rect::new(0, 50, 16, 1), &mut painter);
         let expected: Vec<Rect> = ink.iter().map(|&(x, w)| Rect::new(x, 50, w, 1)).collect();
         assert!(!expected.is_empty());
         assert_eq!(fills.0, expected);
@@ -1798,7 +2072,7 @@ mod tests {
             ]
         );
         assert_eq!(picture(&layout, "-")[3], ".######.");
-        assert_eq!(layout.ink(0, "---", 3), [(1, 6), (9, 6), (17, 6)]);
+        assert!(layout.ink(0, "---", 3).eq([(1, 6), (9, 6), (17, 6)]));
     }
 
     // read off OctaMED's 16 track screen
@@ -1843,7 +2117,7 @@ mod tests {
             ]
         );
         assert_eq!(rows("-")[3], ".###");
-        assert_eq!(layout.ink(0, "---", 3), [(1, 3), (5, 3), (9, 3)]);
+        assert!(layout.ink(0, "---", 3).eq([(1, 3), (5, 3), (9, 3)]));
     }
 
     #[test]
@@ -1861,7 +2135,7 @@ mod tests {
     fn dashes_stay_apart_in_every_track_count() {
         for count in [4, 8, 12, 16] {
             let layout = Layout::new(Rect::new(0, 0, 640, 200), count);
-            let dashes = layout.ink(0, "---", 3);
+            let dashes: Vec<(i32, i32)> = layout.ink(0, "---", 3).collect();
             assert_eq!(dashes.len(), 3, "{count}: {dashes:?}");
             for pair in dashes.windows(2) {
                 assert!(pair[0].0 + pair[0].1 < pair[1].0, "{count}: {dashes:?}");
