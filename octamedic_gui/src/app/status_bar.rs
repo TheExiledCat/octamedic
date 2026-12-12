@@ -1,4 +1,3 @@
-use ggez::input::keyboard::{KeyCode, KeyMods};
 use octamedic_core::data::pattern::PatternId;
 use octamedic_util::{base32, primitives::Flip};
 use rustuition::{
@@ -22,6 +21,7 @@ use crate::{
     framework::{
         event::{Event, MouseButton},
         keymap::{AMIGA, Action, Key, KeyActions, Keymap},
+        keys::{KeyCode, KeyMods},
         widgets::Button,
     },
 };
@@ -661,7 +661,7 @@ mod tests {
         let mut status = StatusBar::new();
         let shift = |key| Event::Key {
             key,
-            mods: ggez::input::keyboard::KeyMods::SHIFT,
+            mods: crate::framework::keys::KeyMods::SHIFT,
             repeat: false,
         };
         assert!(status.handle_event(&mut state, &shift(KeyCode::Right)));
@@ -671,7 +671,7 @@ mod tests {
         assert_eq!(state.active_instrument.0, 2);
         let plain = Event::Key {
             key: KeyCode::Left,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
         assert!(!status.handle_event(&mut state, &plain));

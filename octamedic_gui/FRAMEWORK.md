@@ -7,10 +7,11 @@ adds on top, in `src/framework/`, and how OctaMED's screens in `src/app/` are pu
 ## What the app adds
 
 - `framework/event.rs`: the app's `Event`, rustuition's mouse events plus `Wheel`, `Key` and
-  `Text` from ggez. It implements `PointerEvent`, so rustuition's gadgets take it as is. `Wheel`
-  is ggez's raw delta, left for each handler to interpret.
+  `Text`. The runner makes them from its window's events, with the app's own `KeyCode` and
+  `KeyMods` (`framework/keys.rs`). It implements `PointerEvent`, so rustuition's gadgets take it as
+  is. `Wheel` is the runner's raw delta, left for each handler to interpret.
 - `framework/wheel.rs`: `WheelLines`, owned by handlers that scroll by lines. Wheel delta to whole
-  lines, capped at one line per event since ggez doesn't separate wheel and trackpad deltas.
+  lines, capped at one line per event since the runners don't separate wheel and trackpad deltas.
 - `framework/widgets/mod.rs`: `Button` and `Slider` aliases with `AppState` and `Event` filled in.
   Use these rather than rustuition's, so handlers know they get an `AppState`. App gadgets
   implement `Gadget<AppState, Event>`. Make text boxes with `widgets::textbox()`, which draws the
@@ -58,6 +59,37 @@ let keys = Keymap::new("editor")
 
 Implement `KeyActions` (`keymap`, `perform`, `describe`) on the gadget and call
 `self.dispatch(state, event)` from `handle_event`. Ids are `scope.action`, e.g. `editor.up`.
+
+## Runners
+
+`App` (`app/app.rs`) knows nothing about ggez. It talks to its window through the `WindowHost` trait, and
+a runner owns the window and the event loop: `ggez_runner.rs` draws on the graphics card, and
+`software.rs` draws with softbuffer. `main.rs` picks one from `graphics` in `config.toml` or
+`OCTAMEDIC_GRAPHICS` (`"software"` for the second). The runner turns its window's keys and
+modifiers into `KeyCode` and `KeyMods` (`from_winit` and `from_ggez_mods` in `framework/keys.rs`)
+before the app sees them, so no ggez types go past it.
+
+`App::paint_frame` paints the screen and the pointer, through the filters when they're on, and
+the runner shows `App::frame`. The app keeps two framebuffers and swaps them, so the last frame
+stays around to compare with (`App::previous_frame`, only when both were painted unfiltered at
+the same size). The software runner uses that to skip a frame that came out the same as the last
+and to write and present only the bands of rows that changed (`present_with_damage`). The planning
+is in `software/plan.rs` (`Scaler`, `PresentPlan`, `PresentedFrame`). A resize, an expose, a lost focus or a failed
+present makes the next frame a full one, and so does a buffer that isn't the last one shown. With
+the filters on, the viewport is presented whole. Frames are paced to the video standard's rate by
+the runner, since vsync is off. The window title is the target rate, set when the standard changes,
+and the software runner adds "software" to it.
+
+`app/profiling.rs` keeps the frame profile for both runners: they call `App::lap` after each phase
+(update, paint, filters, scale, present), `set_outcome` and `end_frame`, and the app writes
+`profile.txt` when it closes normally (see [docs/FILES.md](../docs/FILES.md)). The profile has a
+segment for each window size, video standard, set of filters and overlay on or off.
+`app/profile_overlay.rs` is the box Ctrl+Shift+F10 shows (`MainAction::ToggleProfiler`, a normal
+keymap action), over the last 600 frames: fps in the last second against the target, the average,
+the 1% and 0.1% low (see the [profiler](../rustuition/README.md#profiler)), work time and its
+biggest phase, and how many frames were skipped, damaged or late. Its numbers change twice a
+second so the box doesn't defeat the skipping. `profiler = false` in `config.toml` turns the
+profiler and the overlay off.
 
 ## The app
 
@@ -319,7 +351,7 @@ While it's on, the note keys held down together go on the cursor's track and the
 of it picked with SELECT: 0 to F, one note each; notes past the last of them are dropped. In edit
 mode they're entered on the cursor's line and the cursor waits on the next chord track, and out of
 it they're only played, on those tracks so they sound together. A key's repeats aren't more notes.
-`App` ends the chord once every key but the modifiers is up (ggez's key ups don't reach the
+`App` ends the chord once every key but the modifiers is up (key ups don't reach the
 gadgets), and with RST on the cursor then goes back to the chord's first track and down by the line
 add. Shift+Return enters holds on every track of the last chord.
 
@@ -364,7 +396,7 @@ highlights by flipping a bitplane under the line, so every pen there swaps for i
 (black and light grey, pink and blush, the band's greys); `highlight` in the block editor does
 the same.
 
-`app/files/mod.rs` knows the folders: the config folder (`config.toml`, `keybinds.toml`) and the
+`app/files/mod.rs` knows the folders: the config folder (`config.toml`, `shortcuts.toml`) and the
 projects folder inside the music folder. `initialize` creates them at startup.
 
 The FILES screen is `FileBrowser` (`app/main/file_browser.rs`): the current folder on the left

@@ -4,7 +4,6 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use ggez::input::keyboard::KeyCode;
 use octamedic_core::{
     data::{
         instrument::{
@@ -39,6 +38,7 @@ use crate::{
     framework::{
         event::{Event, MouseButton},
         keymap::{Action, Key, KeyActions, Keymap},
+        keys::KeyCode,
         widgets::{self, Button, Textbox, symbols::draw_rows},
     },
 };
@@ -1555,7 +1555,7 @@ mod tests {
         let mut screen = Framebuffer::new(AREA.w, AREA.h);
         editor.render(&state, AREA, &mut Painter::new(&mut screen, &state.palette));
         (editor.range_start, editor.range_end) = (300, 600);
-        state.mouse_mods = ggez::input::keyboard::KeyMods::SHIFT;
+        state.mouse_mods = crate::framework::keys::KeyMods::SHIFT;
         let waveform = WAVEFORM.within(AREA);
         let mut click_column = |state: &mut AppState, column: i32| {
             let pos = Point::new(waveform.x + column, waveform.y + 10);
@@ -1569,7 +1569,7 @@ mod tests {
         assert_eq!(click_column(&mut state, 64), (100, 600));
         assert_eq!(click_column(&mut state, 448), (100, 701));
         assert_eq!(click_column(&mut state, 320), (100, 701));
-        state.mouse_mods = ggez::input::keyboard::KeyMods::NONE;
+        state.mouse_mods = crate::framework::keys::KeyMods::NONE;
         assert_eq!(click_column(&mut state, 320), (500, 501));
         let pos = Point::new(waveform.x + 64, waveform.y + 10);
         let button = crate::framework::event::MouseButton::Left;
@@ -1705,7 +1705,7 @@ mod tests {
         editor.render(&state, AREA, &mut Painter::new(&mut screen, &state.palette));
         let key = |key| Event::Key {
             key,
-            mods: ggez::input::keyboard::KeyMods::NONE,
+            mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
         let mut enter_size = |state: &mut AppState, size: &str, finish: KeyCode| {
@@ -2018,7 +2018,7 @@ mod tests {
         let mut press = |state: &mut AppState, key| {
             let event = Event::Key {
                 key,
-                mods: ggez::input::keyboard::KeyMods::NONE,
+                mods: crate::framework::keys::KeyMods::NONE,
                 repeat: false,
             };
             assert!(editor.handle_event(state, &event));

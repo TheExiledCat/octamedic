@@ -1,10 +1,10 @@
+use octamedic_config::SavedMidiPort;
 use octamedic_core::midi::{MAX_OFFSET_MS, MidiDevice, find_device, input_devices, output_devices};
 use rustuition::gadgets::dialog::{Dropdown, Label, NumberField};
 
 use crate::{
     app::{
         audio_devices::{WIDTH, shortened},
-        config::SavedMidiPort,
         state::AppState,
     },
     framework::{event::Event, widgets::Dialog},
@@ -114,11 +114,11 @@ fn picked_port(devices: &[MidiDevice], picked: usize) -> Option<SavedMidiPort> {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::{KeyCode, KeyMods};
     use octamedic_core::{data::project::OctamedicProject, engine::handle::EngineHandle};
     use rustuition::gadget::Gadget;
 
     use super::*;
+    use crate::framework::keys::{KeyCode, KeyMods};
 
     fn devices() -> Vec<MidiDevice> {
         return ["Keyboard", "Synth"]

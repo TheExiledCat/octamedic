@@ -5,6 +5,26 @@ defaults the first time the app starts, and saved again whenever you change a se
 so you rarely need to edit it by hand. Close the app before you do, or it may write over your
 changes.
 
+## The easiest way to change settings
+
+The zip has a second program, `octamedic-configurer` (`octamedic-configurer.exe` on Windows). Open
+it and it shows the settings in a terminal window: the graphics backend, the video standard, the
+sound devices, MIDI ports, the screen filters and the profiler (under Diagnostics). Move with the arrow keys or the mouse, press
+Enter to change something and `S` to save. Each setting has a line of explanation under the list.
+You can also open the settings folder from it, and start OctaMEDIC when you're done.
+
+Some things to know:
+
+- Close OctaMEDIC first. It writes `config.toml` when it closes, which would overwrite what you
+  saved.
+- Changes apply the next time OctaMEDIC starts.
+- It looks for OctaMEDIC in its own folder, so keep the two together. If it doesn't find it, the
+  start button is greyed out, and everything else still works.
+- If `config.toml` is broken, it says so and offers to start from the defaults. The old file is
+  kept as `config.toml.bak`.
+- It doesn't change the keyboard shortcuts yet, and it can't reorder the screen filters or change
+  their values, only turn them on and off. Edit the file for those.
+
 ## Where it is
 
 | System | Folder |
@@ -17,11 +37,16 @@ changes.
 `crash.log`. `crash.log` holds the last crash, if there was one, and is worth attaching to a bug
 report. When the app crashes, a message says so and has a button that opens it.
 
+`profile.txt` is there too: how smoothly OctaMEDIC ran, written each time it closes normally (see
+[`profiler`](#profiler)). It describes the last session only, and is worth attaching to a report
+about OctaMEDIC feeling slow.
+
 ## An example
 
 ```toml
 video = "pal"
 graphics = "auto"
+profiler = true
 
 [input]
 device = "alsa:pulse"
@@ -117,6 +142,7 @@ then OpenGL. If the window stays white or closes as soon as it opens, try anothe
 | `"vulkan"` | Windows and Linux, with a Vulkan driver |
 | `"gl"` | Windows and Linux |
 | `"metal"` | macOS |
+| `"software"` | Anything. Draws without the graphics card, so it's slower, and screen filters run on the processor |
 
 The `OCTAMEDIC_GRAPHICS` environment variable takes the same values and wins over the file, to try
 one without editing it. On Windows, from a Command Prompt in the folder you unzipped:
@@ -127,6 +153,16 @@ octamedic_gui.exe
 ```
 
 The crash log says which backend was asked for and which graphics card and driver were picked.
+
+### `profiler`
+
+`true` (the default) or `false`. Records how smoothly OctaMEDIC runs (frame rate, how long each
+frame takes, late frames) and saves it to `profile.txt` in the same folder when you quit. It uses
+almost no processor time. With `false` nothing is measured and `profile.txt` isn't written, and one
+left from an earlier session stays as it was. It takes effect the next time OctaMEDIC starts.
+
+Ctrl+Shift+F10 shows the live numbers in a box on the screen, and says so in the notification bar
+if this is `false`.
 
 ### `[input]`
 

@@ -1,7 +1,9 @@
-use ggez::input::keyboard::KeyCode;
 use octamedic_core::data::instrument::InstrumentId;
 
-use crate::app::state::{AppState, MAX_INSTRUMENT};
+use crate::{
+    app::state::{AppState, MAX_INSTRUMENT},
+    framework::keys::KeyCode,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeypadMap {

@@ -1,4 +1,3 @@
-use ggez::input::keyboard::{KeyCode, KeyMods};
 use octamedic_util::primitives::Flip;
 use rustuition::{
     gadget::Gadget,
@@ -6,7 +5,13 @@ use rustuition::{
     rect::Rect,
 };
 
-use crate::{app::state::AppState, framework::event::Event};
+use crate::{
+    app::state::AppState,
+    framework::{
+        event::Event,
+        keys::{KeyCode, KeyMods},
+    },
+};
 
 // the key rather than the character, which repeats while held and is a dead key on some layouts.
 // with Ctrl, since the key on its own is SP

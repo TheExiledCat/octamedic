@@ -306,3 +306,15 @@ effects chain.
 `Clickable` (`clickable.rs`) gives `Click::Clicked` on a press over its area and also takes that
 press's release, wherever it is, so whatever's under the pointer doesn't see half a click. Call
 `set_area` in `render` and `handle` in `handle_event` (`Button` does both for you).
+
+## Profiler
+
+`profiler.rs` collects frame timings for an app's own runner, without a window or a file in
+sight. Call `Profiler::set_segment` with a `SegmentKey` (window size, video, renderer, filters,
+overlay) whenever any of them may have changed, `record` one `FrameTimings` per frame (interval, work
+time, the `FramePhase` times, `FrameOutcome`, late), and `report` for the plain-text profile. Times go into
+fixed-size `Histogram`s (10 µs buckets to 100 ms, so about 40 KB each), and `percentile`,
+`mean`, `average_fps` and `low_fps` (the average FPS over the slowest 1% or 0.1% of frames) are
+plain functions over them. The first second of a segment is counted as warm-up and left out.
+`Stopwatch` times phases if you have no clock of your own. `report` takes a `ReportHeader` (app
+version, date, OS, renderer, session length), which the caller fills in.

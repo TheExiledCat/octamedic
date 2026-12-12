@@ -7,6 +7,7 @@ pub mod gadget;
 pub mod gadgets;
 pub mod painter;
 pub mod palette;
+pub mod profiler;
 pub mod rect;
 pub mod screen;
 pub mod shape;

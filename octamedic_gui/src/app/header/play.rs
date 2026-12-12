@@ -1,6 +1,5 @@
 use std::array;
 
-use ggez::input::keyboard::KeyMods;
 use octamedic_core::{
     amiga::paula::PlayerMode,
     data::{
@@ -32,6 +31,7 @@ use crate::{
     },
     framework::{
         event::{Event, MouseButton},
+        keys::KeyMods,
         widgets::{Button, SteppedSlider},
     },
 };

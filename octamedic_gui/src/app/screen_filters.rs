@@ -1,3 +1,4 @@
+use octamedic_config::FilterConfig;
 use rustuition::{
     filters::{
         AdjustableFilter, ChromaticAberration, ColorAdjust, Curvature, Noise, Scanlines, VhsWobble,
@@ -12,10 +13,7 @@ use rustuition::{
     target::Framebuffer,
 };
 
-use crate::{
-    app::{config::FilterConfig, state::AppState},
-    framework::widgets::Dialog,
-};
+use crate::{app::state::AppState, framework::widgets::Dialog};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterKind {
@@ -75,6 +73,19 @@ impl FilterKind {
             FilterKind::Noise => Box::new(Noise::default()),
         };
     }
+}
+
+/// The names of the kinds in an `active_kinds` mask, for the profile.
+pub fn filter_names(mask: u32) -> String {
+    let names: Vec<&str> = FilterKind::ALL
+        .into_iter()
+        .filter(|&kind| mask & 1 << kind as u32 != 0)
+        .map(FilterKind::name)
+        .collect();
+    if names.is_empty() {
+        return "none".to_owned();
+    }
+    return names.join(" + ");
 }
 
 pub struct ScreenFilter {
@@ -144,6 +155,15 @@ impl ScreenFilters {
             enabled: true,
             filter: kind.create(),
         });
+    }
+
+    /// A bit for each kind that's switched on, for telling when the set changes.
+    pub fn active_kinds(&self) -> u32 {
+        return self
+            .filters
+            .iter()
+            .filter(|filter| filter.enabled)
+            .fold(0, |mask, filter| mask | 1 << filter.kind as u32);
     }
 
     pub fn is_active(&self) -> bool {
@@ -290,6 +310,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn active_kinds_are_named_in_the_kinds_own_order() {
+        let mut filters = ScreenFilters::default();
+        assert_eq!(filter_names(filters.active_kinds()), "none");
+        filters.add(FilterKind::Noise);
+        filters.add(FilterKind::Scanlines);
+        filters.add(FilterKind::Vignette);
+        filters.filters[2].enabled = false;
+        assert_eq!(filter_names(filters.active_kinds()), "Scanlines + Noise");
+    }
+
+    #[test]
     fn follows_the_list() {
         let mut filters = ScreenFilters::default();
         filters.apply_event(ListEvent::Add);
@@ -354,7 +385,7 @@ mod tests {
 
     #[test]
     fn unknown_kinds_and_settings_are_left_out() {
-        let config: crate::app::config::Config = toml::from_str(
+        let config: octamedic_config::Config = toml::from_str(
             "[[filters]]\nkind = \"fisheye\"\n\n[[filters]]\nkind = \"noise\"\nsparkle = 3.0\n",
         )
         .unwrap();

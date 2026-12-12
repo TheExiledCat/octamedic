@@ -1,9 +1,11 @@
-use ggez::input::keyboard::{KeyCode, KeyMods};
+use ggez::winit::event::MouseButton as WinitButton;
 pub use rustuition::event::MouseButton;
 use rustuition::{
     event::{EditKey, MouseEvent, PointerEvent, TextEvent, TextInput},
     rect::Point,
 };
+
+use super::keys::{KeyCode, KeyMods};
 
 // positions are screen pixels, not window pixels
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +41,15 @@ pub struct Wheel {
     /// x and y, lines from a mouse wheel but logical pixels from a trackpad. y is positive away
     /// from you, x to the right.
     pub delta: [f32; 2],
+}
+
+// only the left and right buttons do anything
+pub fn from_winit_button(button: WinitButton) -> Option<MouseButton> {
+    return match button {
+        WinitButton::Left => Some(MouseButton::Left),
+        WinitButton::Right => Some(MouseButton::Right),
+        _ => None,
+    };
 }
 
 impl Event {

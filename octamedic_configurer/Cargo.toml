@@ -1,0 +1,19 @@
+[package]
+name = "octamedic_configurer"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "octamedic-configurer"
+path = "src/main.rs"
+
+[dependencies]
+octamedic_config = { path = "../octamedic_config" }
+octamedic_core = { path = "../octamedic_core" }
+ratatui = "0.29"
+# the same version Config is written with, for keeping keys it doesn't know
+toml = "0.5"
+
+[lints]
+workspace = true

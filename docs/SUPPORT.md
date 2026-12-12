@@ -62,14 +62,39 @@ have the graphics support it needs.
 
 #### Older graphics cards
 
-Older graphics often have a Vulkan driver that's no longer updated, and OctaMEDIC picks Vulkan
-when it's there, so `dx12` is the one to try first. If the card has no DirectX 12 either, try
-`gl`, with the newest driver its maker still offers for it.
+If OctaMEDIC won't open, or closes straight away, on older Intel graphics, an old ThinkPad or a
+Mac from before 2012, switch to the software renderer. It draws the screen without using the
+graphics card, so it works on machines the normal way can't.
 
-The oldest cards, with neither Vulkan nor DirectX 12 and an OpenGL older than 4.3, may not run it
-at all: OctaMEDIC's graphics library needs features they don't have. Please still report it.
+The easiest way is `octamedic-configurer`, which is in the same folder as the app and works even
+when the app won't open. Open it, pick **Graphics**, choose **Software**, press `S` to save, then
+start OctaMEDIC from the same screen ([CONFIG.md](CONFIG.md) says more about it).
 
-Please add your `crash.log`, graphics card and which backend worked to
+Or add this line to `config.toml` ([CONFIG.md](CONFIG.md#graphics) says where it is):
+
+```toml
+graphics = "software"
+```
+
+Or try it once without editing anything. On Windows, from a Command Prompt in the folder you
+unzipped:
+
+```bat
+set OCTAMEDIC_GRAPHICS=software
+octamedic_gui.exe
+```
+
+On macOS or Linux, from a terminal:
+
+```sh
+OCTAMEDIC_GRAPHICS=software ./octamedic_gui
+```
+
+You can tell it's on because the window title ends in "software". It's slower than the normal way,
+and the screen filters are worked out by the processor, so on an old machine they can make it
+choppy. Turn them off if it does.
+
+Please add your `crash.log` and graphics card to
 [issue #53](https://github.com/TheExiledCat/octamedic/issues/53), so it can be fixed for everyone.
 
 ### It closes with no message and no crash log
@@ -255,6 +280,20 @@ If `config.toml` can't be read, OctaMEDIC renames it to `config.toml.bak`, start
 and says so in a notification. To start over on purpose, close OctaMEDIC and delete `config.toml`.
 [CONFIG.md](CONFIG.md) has every setting.
 
+### OctaMEDIC feels slow or choppy
+
+Send `profile.txt` from the settings folder (see
+[Where OctaMEDIC keeps its files](#where-octamedic-keeps-its-files)) with your report. OctaMEDIC
+writes it when you quit, and it describes that session, so quit normally after the slow part. It
+says how fast the screen ran and how long each frame took. If it isn't there, the profiler may be
+turned off: [CONFIG.md](CONFIG.md#profiler) says how to turn it on. To watch the numbers live,
+press Ctrl+Shift+F10: a small box in the bottom right corner shows, over about the last ten
+seconds, the frame rate against the target (50 on PAL, 60 on NTSC), the 1% and 0.1% low (the
+average rate of the slowest frames, which is what stutter shows up in), the time each frame took
+and which part of it took longest, and how many frames were skipped (nothing changed), partly
+redrawn, or late. A screenshot of it helps too. Frames that were skipped aren't a problem: they
+mean the software renderer had nothing to redraw.
+
 ### The screen looks blurry, curved or noisy
 
 Those are the screen filters. Ctrl+F11 opens them, with **Toggle all** to switch them all off.
@@ -267,7 +306,8 @@ Those are the screen filters. Ctrl+F11 opens them, with **Toggle all** to switch
 | macOS | `~/Library/Application Support/octamedic` (in Finder: **Go > Go to Folder…**) |
 | Linux | `~/.config/octamedic` |
 
-`config.toml` holds the settings, and `crash.log` the last crash. When OctaMEDIC crashes, a message
+`config.toml` holds the settings, `profile.txt` how smoothly the last session ran, and `crash.log`
+the last crash. When OctaMEDIC crashes, a message
 says so and its **Open crash log** button (**Yes** on Windows) opens it.
 
 ## Reporting a problem

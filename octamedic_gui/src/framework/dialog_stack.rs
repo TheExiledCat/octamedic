@@ -43,10 +43,10 @@ impl DialogStack {
 
 #[cfg(test)]
 mod tests {
-    use ggez::input::keyboard::{KeyCode, KeyMods};
     use octamedic_core::{data::project::OctamedicProject, engine::handle::EngineHandle};
 
     use super::*;
+    use crate::framework::keys::{KeyCode, KeyMods};
 
     fn state() -> AppState {
         return AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
