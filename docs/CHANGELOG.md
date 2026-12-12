@@ -1,5 +1,76 @@
 # Changelog
 
+## v0.1.2 - 2026-12-12
+
+A way to run OctaMEDIC on old computers, a program for changing the settings when the app won't
+open, a timing report for slowness, fullscreen, and changing blocks and rows while a song plays.
+
+### Added
+
+- A **software renderer** for machines where the window stays white or closes, like older Intel
+  graphics or an old ThinkPad. It draws without the graphics card. Turn it on with
+  `graphics = "software"` in `config.toml`, with `octamedic-configurer`, or try it once with the
+  `OCTAMEDIC_GRAPHICS=software` environment variable (docs/SUPPORT.md has the commands for each
+  system). The window title then ends in "software". It's slower than the normal way, and the
+  screen filters are worked out by the processor, so turn them off if it gets choppy
+- **`octamedic-configurer`**, a settings program that opens in a terminal window. It's in every GUI
+  zip, next to the app (on a Mac, next to `OctaMEDIC.app`), and works even when the app won't open.
+  It lists every setting in `config.toml` with a line of explanation, you change them with the
+  keys or the mouse and press `S` to save. **Start OctaMEDIC** launches the app from it and
+  **Open settings folder** opens the folder. Close OctaMEDIC before you save, and changes apply
+  the next time it starts. It can't change the keyboard shortcuts yet, and the screen filters can
+  only be turned on and off. docs/CONFIG.md has the details
+- **`profile.txt`** in the settings folder: how smoothly OctaMEDIC ran, written each time you quit
+  normally. Attach it to a report about OctaMEDIC feeling slow. The new `profiler` setting turns
+  it on and off and is on by default
+- **Ctrl+Shift+F10** shows a live box of frame timing numbers: frame rate against the target, the
+  slowest frames, how long a frame takes and how many were skipped or late. It needs `profiler`
+  to be on
+- **Fullscreen** with the left **Alt+Enter** (also **Ctrl+Cmd+F** on a Mac). It switches the
+  monitor to the lowest resolution that holds the screen and lets the monitor scale the picture,
+  which is less for the computer to draw. Where the monitor can't do that, like on Wayland, it
+  uses a borderless window over the desktop instead. The new `fullscreen` setting is saved when
+  you toggle it, so it's how OctaMEDIC starts next time. If the monitor is left at a low
+  resolution after a crash, docs/SUPPORT.md says how to put it back
+- docs/SUPPORT.md has new help for older graphics cards (try the software renderer), for
+  OctaMEDIC feeling slow, and for a monitor stuck at a low resolution after fullscreen
+
+### Changed
+
+- Changing the block while a song or block is playing no longer restarts it. The block arrows
+  on the status bar, the first and last block buttons and their keys now switch to the block under
+  the playhead: it keeps the row and tick it was on, and the notes that are sounding keep
+  sounding. In a song the sequence position moves to where that block is
+- Moving the cursor up or down in the block editor while playing jumps playback to that line
+  straight away, without waiting for the block to end and without cutting off notes. While
+  stopped, it still plays the line only if play on move is on
+- Choosing a sequence position while a song plays now plays the block after that position once
+  the current block ends, as in OctaMED, instead of that position's own block. The chosen
+  position stays selected until the song gets there
+- The window title shows the target rate (`OctaMEDIC (PAL 50 Hz)`), not the measured frame rate,
+  so it no longer changes while you play
+- `config.toml` gets the new keys `profiler` and `fullscreen`, and `graphics` takes `software`.
+  Older files load as they are. When the app or the configurer saves, the file is written out
+  again, so comments in it are not kept
+
+### Known issues
+
+- In a song, changing to a block that isn't in the sequence plays that block on its own, looping,
+  from the row it was on. The song doesn't carry on, and the notes that were sounding are cut off
+- On some Windows machines, often with older graphics cards, the window stays white and closes.
+  The software renderer is the way around it for now, and the cause isn't known yet. Please add
+  your `crash.log` and graphics card to
+  [issue #53](https://github.com/TheExiledCat/octamedic/issues/53)
+- The software renderer hasn't been tried on the old hardware it's for yet
+- Fullscreen hasn't been tried on macOS
+- **EXT SYNC** is only a switch, nothing follows a MIDI clock that comes in. The MIDI **preset**
+  slider and box don't do anything yet and no program changes are sent
+- With SEND SYNC on, the clock keeps going after stop, and its pulses are sent together at the
+  start of each tick rather than evenly spaced
+- In a folder with over 200 entries, adding a folder or deleting a file while another file further
+  down is selected can clear the selection
+- Ctrl+F1 to F4 are workspace shortcuts on some Linux desktops, so the desktop may take them
+
 ## v0.1.0 - 2026-12-09
 
 MIDI in and out, previews in the file browser, and folders you can make and delete there.
