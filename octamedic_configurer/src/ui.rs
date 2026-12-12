@@ -391,7 +391,7 @@ mod tests {
     }
 
     fn item_of(app: &App, setting: Setting) -> usize {
-        let item = Item::Setting(setting);
+        let item = ListItem::Setting(setting);
         return app.items().iter().position(|&other| other == item).unwrap();
     }
 
