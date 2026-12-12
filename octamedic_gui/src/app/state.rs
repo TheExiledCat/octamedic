@@ -219,6 +219,8 @@ pub struct AppState {
     pub name_edit_request: Option<NameEdit>,
     pub recording: bool,
     pub exit_requested: bool,
+    // the fullscreen key was pressed, and the window hasn't been asked yet
+    fullscreen_toggled: bool,
     pub notification: Option<String>,
     pub clipboard: Clipboard,
     // the RANGE panel's range, shown and used only while its block is the active one. It knows
@@ -361,6 +363,7 @@ impl AppState {
             name_edit_request: None,
             recording: false,
             exit_requested: false,
+            fullscreen_toggled: false,
             notification: None,
             clipboard: Clipboard::default(),
             range: None,
@@ -685,6 +688,25 @@ impl AppState {
             return;
         }
         self.profiler_overlay = !self.profiler_overlay;
+    }
+
+    pub fn toggle_fullscreen(&mut self) {
+        self.fullscreen_toggled = true;
+    }
+
+    /// Whether the fullscreen key was pressed since the last call.
+    pub fn take_fullscreen_toggle(&mut self) -> bool {
+        return std::mem::take(&mut self.fullscreen_toggled);
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        return self.config.fullscreen;
+    }
+
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        if fullscreen != self.config.fullscreen {
+            self.config_mut().fullscreen = fullscreen;
+        }
     }
 
     pub fn notify(&mut self, notification: impl Into<String>) {
@@ -2183,6 +2205,19 @@ mod tests {
 
     fn state() -> AppState {
         return AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+    }
+
+    #[test]
+    fn fullscreen_is_kept_in_the_config() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        assert!(!state.fullscreen());
+        assert!(!state.take_fullscreen_toggle());
+        state.toggle_fullscreen();
+        assert!(state.take_fullscreen_toggle());
+        assert!(!state.take_fullscreen_toggle());
+        state.set_fullscreen(true);
+        assert!(state.fullscreen());
+        assert!(state.config().fullscreen);
     }
 
     #[test]

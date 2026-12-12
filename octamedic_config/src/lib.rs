@@ -98,6 +98,9 @@ pub struct Config {
     /// Records frame timing and saves it to `profile.txt` when the app closes.
     #[serde(default = "switched_on")]
     pub profiler: bool,
+    /// Starts in fullscreen, and is kept up to date as the window goes in and out of it.
+    #[serde(default)]
+    pub fullscreen: bool,
     #[serde(default)]
     pub input: InputConfig,
     #[serde(default)]
@@ -342,6 +345,7 @@ impl Default for Config {
             video: DEFAULT_VIDEO,
             graphics: GraphicsBackend::Auto,
             profiler: true,
+            fullscreen: false,
             input: InputConfig::default(),
             output: OutputConfig::default(),
             midi: MidiConfig::default(),
@@ -439,6 +443,7 @@ mod tests {
             video: VideoStandard::Ntsc,
             graphics: GraphicsBackend::Dx12,
             profiler: false,
+            fullscreen: true,
             input: InputConfig {
                 device: Some("Microphone".to_owned()),
                 channel: SampleChannel::Left,
@@ -558,6 +563,15 @@ mod tests {
         assert!(old.profiler);
         let off: Config = toml::from_str("profiler = false").unwrap();
         assert!(!off.profiler);
+    }
+
+    #[test]
+    fn fullscreen_is_off_unless_the_file_turns_it_on() {
+        assert!(!Config::default().fullscreen);
+        let old: Config = toml::from_str("video = \"ntsc\"").unwrap();
+        assert!(!old.fullscreen);
+        let on: Config = toml::from_str("fullscreen = true").unwrap();
+        assert!(on.fullscreen);
     }
 
     #[test]

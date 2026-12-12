@@ -310,7 +310,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
-    use crate::app::tests::app_with;
+    use crate::app::{Setting, tests::app_with};
 
     fn render(app: &mut App, width: u16, height: u16) -> (String, HitAreas) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -390,17 +390,22 @@ mod tests {
         assert!(text.contains("OctaMEDIC wasn't found in this folder"));
     }
 
+    fn item_of(app: &App, setting: Setting) -> usize {
+        let item = Item::Setting(setting);
+        return app.items().iter().position(|&other| other == item).unwrap();
+    }
+
     #[test]
     fn the_popups_fit_80_by_24() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        app.selected = 4;
+        app.selected = item_of(&app, Setting::OutputDevice);
         app.activate();
         let (text, hits) = render(&mut app, 80, 24);
         assert!(text.contains("Speakers"), "{text}");
         assert!(hits.iter().any(|(_, t)| matches!(t, HitTarget::Choice(_))));
 
         let (mut app, _) = app_with(Config::default(), None, true);
-        app.selected = 6;
+        app.selected = item_of(&app, Setting::PreviewGain);
         app.activate();
         let (text, _) = render(&mut app, 80, 24);
         assert!(text.contains("From -40 to 0."), "{text}");

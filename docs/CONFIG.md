@@ -9,7 +9,8 @@ changes.
 
 The zip has a second program, `octamedic-configurer` (`octamedic-configurer.exe` on Windows). Open
 it and it shows the settings in a terminal window: the graphics backend, the video standard, the
-sound devices, MIDI ports, the screen filters and the profiler (under Diagnostics). Move with the arrow keys or the mouse, press
+fullscreen, the sound devices, MIDI ports, the screen filters and the profiler (under Diagnostics).
+Move with the arrow keys or the mouse, press
 Enter to change something and `S` to save. Each setting has a line of explanation under the list.
 You can also open the settings folder from it, and start OctaMEDIC when you're done.
 
@@ -47,6 +48,7 @@ about OctaMEDIC feeling slow.
 video = "pal"
 graphics = "auto"
 profiler = true
+fullscreen = false
 
 [input]
 device = "alsa:pulse"
@@ -163,6 +165,20 @@ left from an earlier session stays as it was. It takes effect the next time Octa
 
 Ctrl+Shift+F10 shows the live numbers in a box on the screen, and says so in the notification bar
 if this is `false`.
+
+### `fullscreen`
+
+`false` (the default) or `true`: whether OctaMEDIC starts filling the screen. Alt+Enter (the left
+Alt key; on a Mac Ctrl+Cmd+F works too) switches between fullscreen and a window while it runs, and
+the choice is saved, so it's how it starts next time.
+
+Fullscreen changes the monitor to the lowest resolution it has that holds the whole screen (640x512
+or more), at the same refresh rate as the desktop if it can, and your monitor or graphics card
+scales the picture up. That's much less for the computer to draw than a big window, which helps on
+slow machines. If the monitor has no mode that big, it uses a borderless window over the desktop
+instead, and so does Wayland, which has no way to change the resolution: on Wayland fullscreen
+uses your desktop resolution. The crash log says which one was used. If the monitor is left at the
+wrong resolution after a crash, see [SUPPORT.md](SUPPORT.md#my-monitor-stays-at-a-low-resolution-after-fullscreen).
 
 ### `[input]`
 

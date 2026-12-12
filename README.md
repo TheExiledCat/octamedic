@@ -118,6 +118,7 @@ A few keys that aren't in the original:
 
 | Key | Does |
 |---|---|
+| Alt+Enter | Fullscreen on and off, with the left Alt key (Ctrl+Cmd+F on a Mac too) |
 | Ctrl+F11 | Screen filters |
 | Ctrl+F12 | Switch between PAL and NTSC |
 | Ctrl+Shift+F10 | Live frame timing box, when `profiler` is on |
@@ -129,7 +130,7 @@ A few keys that aren't in the original:
 ## Configuration
 
 Settings are saved in `config.toml` as you change them in the app: the video standard, the sound
-device, mono, and the screen filters. The graphics backend and the profiler are set with
+device, mono, fullscreen and the screen filters. The graphics backend and the profiler are set with
 `octamedic-configurer`, the settings program in the zip, or by hand in the file. The FILES
 screen's own shortcuts are in `shortcuts.toml`, next to it.
 [docs/CONFIG.md](docs/CONFIG.md) says where they are and what every setting does.

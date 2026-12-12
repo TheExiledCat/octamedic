@@ -32,6 +32,7 @@ pub trait Launcher {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     Graphics,
+    Fullscreen,
     Video,
     OutputDevice,
     Mono,
@@ -54,8 +55,9 @@ pub enum ListItem {
     Setting(Setting),
 }
 
-const SETTINGS: [Setting; 13] = [
+const SETTINGS: [Setting; 14] = [
     Setting::Graphics,
+    Setting::Fullscreen,
     Setting::Video,
     Setting::OutputDevice,
     Setting::Mono,
@@ -73,7 +75,7 @@ const SETTINGS: [Setting; 13] = [
 impl Setting {
     pub fn section(self) -> &'static str {
         return match self {
-            Self::Graphics => "Graphics",
+            Self::Graphics | Self::Fullscreen => "Graphics",
             Self::Video => "Video",
             Self::OutputDevice | Self::Mono | Self::PreviewGain => "Audio output",
             Self::InputDevice | Self::InputChannel | Self::Hear | Self::InputGain => "Audio input",
@@ -86,6 +88,7 @@ impl Setting {
     pub fn label(self) -> &'static str {
         return match self {
             Self::Graphics => "Graphics",
+            Self::Fullscreen => "Fullscreen",
             Self::Video => "Video standard",
             Self::OutputDevice => "Output device",
             Self::Mono => "Mix to mono",
@@ -106,6 +109,9 @@ impl Setting {
         return match self {
             Self::Graphics => {
                 "Software works on any computer. Use it if OctaMEDIC won't open. Auto picks for you."
+            }
+            Self::Fullscreen => {
+                "Starts OctaMEDIC filling the screen, switching the monitor to a low resolution if it can. Alt+Enter turns it on and off while it runs."
             }
             Self::Video => "PAL is 50 Hz and NTSC is 60 Hz. It sets the speed songs play at.",
             Self::OutputDevice => "The speakers or sound card OctaMEDIC plays through.",
@@ -377,6 +383,7 @@ impl App {
             ),
             Setting::Mono => on_off(self.config.output.mono),
             Setting::Hear => on_off(self.config.input.hear),
+            Setting::Fullscreen => on_off(self.config.fullscreen),
             Setting::Profiler => on_off(self.config.profiler),
             Setting::InputChannel => channel_label(self.config.input.channel).to_owned(),
             Setting::PreviewGain => self.config.output.preview_gain.to_string(),
@@ -532,6 +539,7 @@ impl App {
         match setting {
             Setting::Mono => self.config.output.mono = !self.config.output.mono,
             Setting::Hear => self.config.input.hear = !self.config.input.hear,
+            Setting::Fullscreen => self.config.fullscreen = !self.config.fullscreen,
             Setting::Profiler => self.config.profiler = !self.config.profiler,
             Setting::Filter(i) => {
                 if let Some(filter) = self.config.filters.get_mut(i) {
@@ -545,7 +553,11 @@ impl App {
     fn is_toggle(setting: Setting) -> bool {
         return matches!(
             setting,
-            Setting::Mono | Setting::Hear | Setting::Profiler | Setting::Filter(_)
+            Setting::Mono
+                | Setting::Hear
+                | Setting::Fullscreen
+                | Setting::Profiler
+                | Setting::Filter(_)
         );
     }
 
@@ -1159,6 +1171,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_fullscreen_toggle_flips_and_marks_the_config_changed() {
+        let (mut app, _) = app_with(Config::default(), None, true);
+        assert_eq!(Setting::Fullscreen.section(), "Graphics");
+        assert_eq!(app.value_text(Setting::Fullscreen), on_off(false));
+        select(&mut app, Setting::Fullscreen);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.config.fullscreen);
+        assert_eq!(app.value_text(Setting::Fullscreen), on_off(true));
+        assert!(app.dirty());
+        type_char(&mut app, ' ');
+        assert!(!app.config.fullscreen);
+    }
+
+    #[test]
     fn toggles_flip_with_enter_and_space() {
         let (mut app, _) = app_with(Config::default(), None, true);
         select(&mut app, Setting::Mono);
@@ -1298,7 +1324,7 @@ pub(crate) mod tests {
             settings: Default::default(),
         });
         let (mut app, _) = app_with(config, None, true);
-        assert_eq!(app.items().len(), 2 + 13 + 1);
+        assert_eq!(app.items().len(), 2 + 14 + 1);
         select(&mut app, Setting::Filter(0));
         assert_eq!(app.label_text(Setting::Filter(0)), "scanlines");
         press(&mut app, KeyCode::Enter);

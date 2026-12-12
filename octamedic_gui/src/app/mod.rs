@@ -13,6 +13,7 @@ pub mod debug_console;
 pub mod files;
 pub mod fonts;
 pub mod footer;
+pub mod fullscreen;
 pub mod header;
 pub mod history;
 pub mod icon;
