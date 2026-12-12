@@ -12,8 +12,9 @@ path = "src/main.rs"
 octamedic_config = { path = "../octamedic_config" }
 octamedic_core = { path = "../octamedic_core" }
 ratatui = "0.29"
-# the same version Config is written with, for keeping keys it doesn't know
-toml = "0.5"
+# the same version Config is written with. preserve_order keeps a table's keys in the order Config
+# wrote them, which is the order the settings are listed in
+toml = { version = "0.5", features = ["preserve_order"] }
 
 [lints]
 workspace = true

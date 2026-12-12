@@ -10,6 +10,12 @@ use std::{
 use octamedic_core::{amiga::clock::VideoStandard, import::sample::SampleChannel};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+mod settings;
+
+pub use settings::{
+    NO_DESCRIPTION, OMITTED_WHEN_UNSET, SettingDescription, SettingEditor, describe_setting,
+};
+
 pub const FOLDER_ROOT_NAME: &str = "octamedic";
 const CONFIG_FILE_NAME: &str = "config.toml";
 
@@ -98,6 +104,9 @@ pub struct Config {
     /// Records frame timing and saves it to `profile.txt` when the app closes.
     #[serde(default = "switched_on")]
     pub profiler: bool,
+    /// Starts in fullscreen, and is kept up to date as the window goes in and out of it.
+    #[serde(default)]
+    pub fullscreen: bool,
     #[serde(default)]
     pub input: InputConfig,
     #[serde(default)]
@@ -157,6 +166,12 @@ fn mixed() -> SampleChannel {
     return SampleChannel::Mixed;
 }
 
+const CHANNELS: [SampleChannel; 3] = [
+    SampleChannel::Mixed,
+    SampleChannel::Left,
+    SampleChannel::Right,
+];
+
 fn channel_name(channel: SampleChannel) -> &'static str {
     return match channel {
         SampleChannel::Left => "left",
@@ -177,18 +192,14 @@ where
     D: Deserializer<'de>,
 {
     let name = String::deserialize(deserializer)?.to_ascii_lowercase();
-    return [
-        SampleChannel::Left,
-        SampleChannel::Right,
-        SampleChannel::Mixed,
-    ]
-    .into_iter()
-    .find(|&channel| channel_name(channel) == name)
-    .ok_or_else(|| {
-        serde::de::Error::custom(format!(
-            "unknown input channel \"{name}\", expected \"left\", \"right\" or \"mixed\""
-        ))
-    });
+    return CHANNELS
+        .into_iter()
+        .find(|&channel| channel_name(channel) == name)
+        .ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unknown input channel \"{name}\", expected \"left\", \"right\" or \"mixed\""
+            ))
+        });
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -259,6 +270,20 @@ impl GraphicsBackend {
         Self::Software,
     ];
 
+    /// The backends that exist on an OS, a value of `std::env::consts::OS`, in the order to offer
+    /// them.
+    pub fn for_os(os: &str) -> Vec<Self> {
+        let native = match os {
+            "windows" => vec![Self::Vulkan, Self::Dx12, Self::Gl],
+            "macos" => vec![Self::Metal],
+            _ => vec![Self::Vulkan, Self::Gl],
+        };
+        let mut backends = vec![Self::Auto];
+        backends.extend(native);
+        backends.push(Self::Software);
+        return backends;
+    }
+
     pub fn name(self) -> &'static str {
         return match self {
             Self::Auto => "auto",
@@ -311,15 +336,20 @@ fn default_video() -> VideoStandard {
     return DEFAULT_VIDEO;
 }
 
+const VIDEO_STANDARDS: [VideoStandard; 2] = [VideoStandard::Pal, VideoStandard::Ntsc];
+
+fn video_name(video: VideoStandard) -> &'static str {
+    return match video {
+        VideoStandard::Pal => "pal",
+        VideoStandard::Ntsc => "ntsc",
+    };
+}
+
 fn serialize_video<S>(video: &VideoStandard, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
-    let name = match video {
-        VideoStandard::Pal => "pal",
-        VideoStandard::Ntsc => "ntsc",
-    };
-    return serializer.serialize_str(name);
+    return serializer.serialize_str(video_name(*video));
 }
 
 fn deserialize_video<'de, D>(deserializer: D) -> Result<VideoStandard, D::Error>
@@ -342,6 +372,7 @@ impl Default for Config {
             video: DEFAULT_VIDEO,
             graphics: GraphicsBackend::Auto,
             profiler: true,
+            fullscreen: false,
             input: InputConfig::default(),
             output: OutputConfig::default(),
             midi: MidiConfig::default(),
@@ -423,6 +454,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_os_lists_its_own_backends() {
+        use GraphicsBackend::*;
+        assert_eq!(
+            GraphicsBackend::for_os("windows"),
+            [Auto, Vulkan, Dx12, Gl, Software]
+        );
+        assert_eq!(GraphicsBackend::for_os("macos"), [Auto, Metal, Software]);
+        assert_eq!(
+            GraphicsBackend::for_os("linux"),
+            [Auto, Vulkan, Gl, Software]
+        );
+    }
+
+    #[test]
     fn default_config() {
         let config = Config::default();
         assert_eq!(config.video, VideoStandard::Pal);
@@ -439,6 +484,7 @@ mod tests {
             video: VideoStandard::Ntsc,
             graphics: GraphicsBackend::Dx12,
             profiler: false,
+            fullscreen: true,
             input: InputConfig {
                 device: Some("Microphone".to_owned()),
                 channel: SampleChannel::Left,
@@ -558,6 +604,15 @@ mod tests {
         assert!(old.profiler);
         let off: Config = toml::from_str("profiler = false").unwrap();
         assert!(!off.profiler);
+    }
+
+    #[test]
+    fn fullscreen_is_off_unless_the_file_turns_it_on() {
+        assert!(!Config::default().fullscreen);
+        let old: Config = toml::from_str("video = \"ntsc\"").unwrap();
+        assert!(!old.fullscreen);
+        let on: Config = toml::from_str("fullscreen = true").unwrap();
+        assert!(on.fullscreen);
     }
 
     #[test]

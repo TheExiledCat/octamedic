@@ -3,14 +3,17 @@
 OctaMEDIC keeps the settings that aren't part of a song in `config.toml`. It's written with the
 defaults the first time the app starts, and saved again whenever you change a setting in the app,
 so you rarely need to edit it by hand. Close the app before you do, or it may write over your
-changes.
+changes. Whenever the app or the configurer saves, it rewrites the file, so comments in it are not
+kept, and the app only keeps the settings it knows about.
 
 ## The easiest way to change settings
 
 The zip has a second program, `octamedic-configurer` (`octamedic-configurer.exe` on Windows). Open
-it and it shows the settings in a terminal window: the graphics backend, the video standard, the
-sound devices, MIDI ports, the screen filters and the profiler (under Diagnostics). Move with the arrow keys or the mouse, press
-Enter to change something and `S` to save. Each setting has a line of explanation under the list.
+it and it lists every setting in `config.toml` by the name it has in the file (`graphics`,
+`output.preview_gain`, `midi.offset_ms`), grouped by section, followed by the screen filters.
+Move with the arrow keys or the mouse, press Enter to change something and `S` to save. Each setting
+has a line of explanation under the list. A key it doesn't know, like one a newer OctaMEDIC added,
+is listed too and can be changed as a plain on/off, number or text.
 You can also open the settings folder from it, and start OctaMEDIC when you're done.
 
 Some things to know:
@@ -22,6 +25,8 @@ Some things to know:
   start button is greyed out, and everything else still works.
 - If `config.toml` is broken, it says so and offers to start from the defaults. The old file is
   kept as `config.toml.bak`.
+- Saving only changes the settings you changed: every other setting in the file stays as it was.
+  The file is written out again, though, so comments in it are not kept.
 - It doesn't change the keyboard shortcuts yet, and it can't reorder the screen filters or change
   their values, only turn them on and off. Edit the file for those.
 
@@ -47,6 +52,7 @@ about OctaMEDIC feeling slow.
 video = "pal"
 graphics = "auto"
 profiler = true
+fullscreen = false
 
 [input]
 device = "alsa:pulse"
@@ -163,6 +169,19 @@ left from an earlier session stays as it was. It takes effect the next time Octa
 
 Ctrl+Shift+F10 shows the live numbers in a box on the screen, and says so in the notification bar
 if this is `false`.
+
+### `fullscreen`
+
+`false` (the default) or `true`: whether OctaMEDIC starts filling the screen. Alt+Enter (the left
+Alt key; on a Mac Ctrl+Cmd+F works too) switches between fullscreen and a window while it runs, and
+the choice is saved, so it's how it starts next time.
+
+Fullscreen switches the monitor to the lowest resolution it has that holds the whole screen
+(640x512 or more) and lets the monitor scale the picture, which is less for the computer to draw.
+Where that isn't possible it uses a borderless window over the desktop instead: on Wayland, which
+can't change the resolution, and when the monitor has no mode that big or refuses it. The crash log
+says which one was used. If the monitor is left at the wrong resolution after a crash, see
+[SUPPORT.md](SUPPORT.md#my-monitor-stays-at-a-low-resolution-after-fullscreen).
 
 ### `[input]`
 

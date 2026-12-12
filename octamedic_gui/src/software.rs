@@ -22,7 +22,7 @@ use crate::{
     WINDOW_SCALE,
     app::{
         app::{App, WindowHost, next_frame_time},
-        icon, screen,
+        fullscreen, icon, screen,
     },
     crash_log,
     framework::{
@@ -354,6 +354,7 @@ impl SoftwareRunner {
             Event::WindowEvent { event, .. } => {
                 let scale_factor = self.shell.window.scale_factor();
                 if self.translator.handle(&mut self.app, &event, scale_factor) == LoopFlow::Quit {
+                    fullscreen::leave(&self.shell.window);
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
@@ -379,6 +380,7 @@ impl SoftwareRunner {
                 self.redraw_asked = false;
                 self.frame();
                 if self.shell.quit_requested && self.app.close_requested() {
+                    fullscreen::leave(&self.shell.window);
                     *control_flow = ControlFlow::Exit;
                     return;
                 }

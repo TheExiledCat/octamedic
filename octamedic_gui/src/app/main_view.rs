@@ -74,15 +74,16 @@ pub enum MainAction {
     ToggleVideo,
     ScreenFilters,
     ToggleProfiler,
+    ToggleFullscreen,
     Play(PlayStart),
     ToggleFilter,
     Panel(ModeBinding),
 }
 
 impl Action for MainAction {
-    // starting again while held would keep restarting
+    // starting again while held would keep restarting, and toggling would flicker
     fn repeats(self) -> bool {
-        return !matches!(self, MainAction::Play(_));
+        return !matches!(self, MainAction::Play(_) | MainAction::ToggleFullscreen);
     }
 }
 
@@ -113,6 +114,12 @@ impl MainView {
                 MainAction::ToggleProfiler,
                 "Profiler",
             )
+            // left Alt only: right Alt is the Amiga key, which counts as Amiga and not as Alt
+            .bind(
+                Key::alt(KeyCode::Return),
+                MainAction::ToggleFullscreen,
+                "Fullscreen",
+            )
             .bind(
                 Key::amiga(KeyCode::P),
                 MainAction::Play(PlayStart::Song),
@@ -134,6 +141,13 @@ impl MainView {
                 "Cont. block",
             );
         let keys = keys.bind(Key::amiga(KeyCode::F), MainAction::ToggleFilter, "Filter");
+        // macOS's own shortcut for it, which the window menu would answer if winit had one
+        #[cfg(target_os = "macos")]
+        let keys = keys.bind(
+            Key::new(KeyCode::F, KeyMods::CTRL | KeyMods::LOGO),
+            MainAction::ToggleFullscreen,
+            "Fullscreen",
+        );
         let keys = PANEL_KEYS
             .into_iter()
             .fold(keys, |keys, (code, panel, name)| {
@@ -320,6 +334,7 @@ impl KeyActions for MainView {
             MainAction::ToggleVideo => state.set_video(state.video().other()),
             MainAction::ScreenFilters => open_filters_dialog(state),
             MainAction::ToggleProfiler => state.toggle_profiler_overlay(),
+            MainAction::ToggleFullscreen => state.toggle_fullscreen(),
             MainAction::Play(start) => state.start(start),
             MainAction::ToggleFilter => state.set_filter(!state.song().flags.filter_on),
             MainAction::Panel(panel) => panel.apply(state),
@@ -332,6 +347,7 @@ impl KeyActions for MainView {
             MainAction::ToggleVideo => "Switch between PAL and NTSC",
             MainAction::ScreenFilters => "Scanlines and other screen filters",
             MainAction::ToggleProfiler => "Show or hide the live frame timing numbers",
+            MainAction::ToggleFullscreen => "Switch between fullscreen and a window",
             MainAction::Play(PlayStart::Song) => "Play the song from the start",
             MainAction::Play(PlayStart::ContinueSong) => "Continue playing the song",
             MainAction::Play(PlayStart::Block) => "Play the block from the start",
@@ -422,6 +438,31 @@ mod tests {
         );
         let shift_alt = KeyMods::SHIFT | KeyMods::ALT;
         assert_eq!(press(&mut state, space, shift_alt), Some(PlayStart::Song));
+    }
+
+    #[test]
+    fn alt_enter_toggles_fullscreen_and_nothing_else_does() {
+        use crate::framework::keymap::AMIGA;
+        let mut view = MainView::new();
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        let mut press = |state: &mut AppState, key, mods| {
+            let event = Event::Key {
+                key,
+                mods,
+                repeat: false,
+            };
+            view.handle_event(state, &event);
+            return state.take_fullscreen_toggle();
+        };
+        assert!(press(&mut state, KeyCode::Return, KeyMods::ALT));
+        assert!(!press(&mut state, KeyCode::Return, AMIGA));
+        assert!(!press(&mut state, KeyCode::Return, KeyMods::NONE));
+        assert!(!press(
+            &mut state,
+            KeyCode::Return,
+            KeyMods::SHIFT | KeyMods::ALT
+        ));
+        assert!(!press(&mut state, KeyCode::Return, KeyMods::CTRL));
     }
 
     #[test]

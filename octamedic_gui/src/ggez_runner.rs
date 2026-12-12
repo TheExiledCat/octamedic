@@ -11,7 +11,7 @@ use rustuition::{profiler::FramePhase, rect::Point, screen::Viewport, target::Ba
 use crate::{
     app::{
         app::{App, CURSOR, CURSOR_SCALE, WindowHost},
-        screen,
+        fullscreen, screen,
     },
     framework::{event::from_winit_button, keys},
 };
@@ -156,8 +156,12 @@ impl EventHandler for GgezRunner {
     }
 
     // true cancels the quit
-    fn quit_event(&mut self, _ctx: &mut Context) -> GameResult<bool> {
-        return Ok(!self.app.close_requested());
+    fn quit_event(&mut self, ctx: &mut Context) -> GameResult<bool> {
+        let closing = self.app.close_requested();
+        if closing {
+            fullscreen::leave(ctx.gfx.window());
+        }
+        return Ok(!closing);
     }
 
     fn key_down_event(&mut self, ctx: &mut Context, input: KeyInput, repeated: bool) -> GameResult {

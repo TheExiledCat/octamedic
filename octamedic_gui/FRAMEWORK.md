@@ -121,6 +121,15 @@ ratio while it's dragged, so `WindowShape` (`app/window_shape.rs`) puts a window
 the screen's shape once resizing stops: the side that was dragged keeps its size and the other
 fits to it (dragging a corner, the one that changed more wins), staying on the monitor; maximised and fullscreen windows are left alone, with bars at the sides.
 
+Alt+Enter (left Alt only: right Alt is the Amiga key, which counts as Amiga and not as Alt) is
+`MainAction::ToggleFullscreen`, and Ctrl+Cmd+F too on a Mac. `AppState` only notes the press; `App`
+asks the window, once a frame (`follow_fullscreen`), so both runners get it through `Host::window`.
+The flow is `AppState` (the `fullscreen` setting and the toggle) to `App::follow_fullscreen` to
+the runner's window. `app/fullscreen.rs` has the rest: how the video mode is ranked, the
+borderless fallbacks and `fullscreen::leave`, which the runners call on every way out.
+`fullscreen` in `config.toml` is the state wanted: the key flips it, and it's set to `false` only
+if the window was seen in fullscreen and then found out of it.
+
 Ctrl+F11 opens the screen filters (`app/screen_filters.rs`), a list of rustuition's filters in the
 order they run (scanlines, chroma, VHS wobble, colour, curvature, vignette and noise), with Toggle
 all above it to switch them all off and on again. They're kept in `config.toml`

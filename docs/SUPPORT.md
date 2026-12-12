@@ -294,6 +294,32 @@ and which part of it took longest, and how many frames were skipped (nothing cha
 redrawn, or late. A screenshot of it helps too. Frames that were skipped aren't a problem: they
 mean the software renderer had nothing to redraw.
 
+### My monitor stays at a low resolution after fullscreen
+
+Fullscreen (Alt+Enter, or `fullscreen = true` in [CONFIG.md](CONFIG.md#fullscreen)) switches the
+monitor to a low resolution and switches it back when you leave fullscreen or quit. If OctaMEDIC
+crashes or is killed while it's fullscreen, the monitor may stay at the low resolution:
+
+- On Linux with X11, run `xrandr --auto` in a terminal to put every monitor back to its preferred
+  mode.
+- On Windows the resolution should come back when the program ends. If it doesn't, right-click the
+  desktop, open Display settings and pick your monitor's resolution again.
+- On a Mac this has not been tested.
+
+A few more things about fullscreen:
+
+- On Wayland there's no way to change the resolution, so fullscreen uses your desktop resolution
+  and OctaMEDIC scales its picture up to it. Run it through XWayland
+  (`WAYLAND_DISPLAY= ./octamedic_gui`) to get the low resolution.
+- On a widescreen monitor the low resolution is 4:3 or close to it, and the monitor or graphics
+  driver may stretch it across the whole screen. Look for a "maintain aspect ratio" (or
+  "scaling: preserve aspect ratio") setting in the graphics driver's control panel or the
+  monitor's menu to get black bars at the sides instead.
+- Alt+Enter is the left Alt key only. The right Alt is the Amiga key, and Amiga+Enter does nothing.
+- On a Mac the window's green button makes macOS's own fullscreen, which doesn't change the
+  resolution and isn't what Alt (Option)+Enter and Ctrl+Cmd+F do. Fullscreen on a Mac has not been
+  tested.
+
 ### The screen looks blurry, curved or noisy
 
 Those are the screen filters. Ctrl+F11 opens them, with **Toggle all** to switch them all off.

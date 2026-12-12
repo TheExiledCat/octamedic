@@ -1,6 +1,7 @@
 mod app;
-mod environment;
+mod document;
 mod launch;
+mod pickers;
 mod store;
 mod system;
 mod ui;
@@ -13,7 +14,10 @@ use ratatui::{
     crossterm::event::{self, Event, KeyEventKind},
 };
 
-use crate::{app::App, environment::Environment, system::SystemLauncher};
+use crate::{
+    app::{App, Environment},
+    system::SystemLauncher,
+};
 
 fn main() -> io::Result<()> {
     let loaded = Config::load();

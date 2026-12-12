@@ -24,6 +24,7 @@ use rustuition::{
 use crate::macos;
 use crate::{
     app::{
+        fullscreen::{self, FullscreenState, FullscreenStep},
         keypad,
         main_view::MainView,
         profiling::{self, ProfilerConditions, Profiling},
@@ -77,6 +78,7 @@ pub struct App {
     scale_mode: ScaleMode,
     viewport: Viewport,
     window_shape: WindowShape,
+    fullscreen: FullscreenState,
     // in screen pixels
     pointer: Point,
     // in window pixels, for the wheel, which doesn't say where it is
@@ -139,6 +141,7 @@ impl App {
             scale_mode: ScaleMode::Fit,
             viewport: Viewport::default(),
             window_shape: WindowShape::new(drawable_size),
+            fullscreen: FullscreenState::default(),
             pointer: Point::new(0, 0),
             window_pointer: [0.0, 0.0],
             mods: KeyMods::NONE,
@@ -230,6 +233,25 @@ impl App {
     fn fit_viewport(&mut self, drawable_size: [f32; 2]) {
         self.drawable_size = drawable_size;
         self.viewport = screen(self.video).viewport(drawable_size, self.scale_mode);
+    }
+
+    fn follow_fullscreen(&mut self, window: &Window) {
+        if self
+            .fullscreen
+            .left_by_system(window.fullscreen().is_some())
+        {
+            self.state.set_fullscreen(false);
+        }
+        if self.state.take_fullscreen_toggle() {
+            self.state.set_fullscreen(!self.state.fullscreen());
+        }
+        let wanted = self.state.fullscreen();
+        let needed = fullscreen::screen_pixels(self.video);
+        match self.fullscreen.step(wanted, needed) {
+            Some(FullscreenStep::Enter) => fullscreen::enter(window, needed),
+            Some(FullscreenStep::Leave) => fullscreen::leave(window),
+            None => {}
+        }
     }
 
     // a windowed window goes back to the screen's shape once it's been resized
@@ -362,6 +384,7 @@ impl App {
         self.main.update(&mut self.state);
         self.dialogs.update(&mut self.state);
         self.follow_video(host.drawable_size());
+        self.follow_fullscreen(host.window());
         self.keep_window_shape(host.window());
         #[cfg(target_os = "macos")]
         self.ask_about_menu_quit();
@@ -1052,6 +1075,29 @@ mod tests {
         app.modifiers_changed(KeyMods::ALT);
         app.mouse_moved(on_screen[0], on_screen[1]);
         assert_eq!(app.state.mouse_mods, KeyMods::ALT);
+    }
+
+    #[test]
+    fn only_left_alt_with_enter_goes_fullscreen() {
+        let mut app = app();
+        // right Alt is the Amiga key, so Amiga+Enter is not Alt+Enter
+        app.key_down(Some(KeyCode::RAlt), false);
+        app.modifiers_changed(KeyMods::ALT);
+        app.key_down(Some(KeyCode::Return), false);
+        assert!(!app.state.take_fullscreen_toggle());
+        app.key_up(Some(KeyCode::Return));
+        app.key_up(Some(KeyCode::RAlt));
+        app.modifiers_changed(KeyMods::NONE);
+        app.key_down(Some(KeyCode::Return), false);
+        assert!(!app.state.take_fullscreen_toggle());
+        app.key_up(Some(KeyCode::Return));
+        app.key_down(Some(KeyCode::LAlt), false);
+        app.modifiers_changed(KeyMods::ALT);
+        app.key_down(Some(KeyCode::Return), false);
+        assert!(app.state.take_fullscreen_toggle());
+        // winit then sends the character the key typed, which mustn't go anywhere
+        app.text('\r');
+        assert!(!app.state.take_fullscreen_toggle());
     }
 
     #[test]
