@@ -1466,7 +1466,6 @@ impl AppState {
         let before = self.active_pattern;
         self.select_block(index);
         if self.active_pattern != before && self.is_playing() {
-            self.cursor.line = 0;
             self.jump_playback();
         }
     }
@@ -2776,14 +2775,14 @@ mod tests {
         state.cursor.line = 5;
         state.next_pattern();
         assert_eq!(state.active_pattern, PatternId(1));
-        assert_eq!(state.cursor.line, 0);
+        assert_eq!(state.cursor.line, 5);
         assert_eq!(
             state.playback_jump.map(|jump| (jump.1, jump.2)),
-            Some((1, 0))
+            Some((1, 5))
         );
         state.update();
         assert_eq!(state.active_pattern, PatternId(1));
-        state.engine.status().set_position(0, 1, 0);
+        state.engine.status().set_position(0, 1, 5);
         state.update();
         assert!(state.playback_jump.is_none());
         state.engine.status().set_position(0, 2, 0);
