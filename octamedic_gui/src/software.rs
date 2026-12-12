@@ -16,7 +16,10 @@ use ggez::{
 };
 use octamedic_config::Config;
 use octamedic_core::data::project::OctamedicProject;
-use rustuition::{profiler::Phase, screen::Viewport};
+use rustuition::{
+    profiler::{Outcome, Phase},
+    screen::Viewport,
+};
 
 use crate::{
     WINDOW_SCALE,
@@ -255,15 +258,66 @@ impl Scaler {
     /// Fills `buffer`, the window's pixels, with black and the frame scaled into the viewport.
     pub fn draw(&self, frame: &[[u8; 3]], buffer: &mut [u32]) {
         buffer.fill(0);
+        self.draw_rows(frame, buffer, 0, self.rows.len());
+    }
+
+    /// Writes only the `regions` from [`bands`](Self::bands), leaving the rest of `buffer` as it was.
+    pub fn draw_regions(&self, frame: &[[u8; 3]], buffer: &mut [u32], regions: &[Region]) {
+        for region in regions {
+            self.draw_rows(frame, buffer, region.y - self.top, region.height);
+        }
+    }
+
+    /// The viewport as a region, or none when nothing of it is inside the window.
+    pub fn viewport_region(&self) -> Option<Region> {
+        if self.columns.is_empty() || self.rows.is_empty() {
+            return None;
+        }
+        return Some(Region {
+            x: self.left,
+            y: self.top,
+            width: self.columns.len(),
+            height: self.rows.len(),
+        });
+    }
+
+    /// The window regions to rewrite when the source rows marked in `changed` differ, with
+    /// neighbouring rows merged into one region.
+    pub fn bands(&self, changed: &[bool]) -> Vec<Region> {
+        let mut regions: Vec<Region> = Vec::new();
+        if self.columns.is_empty() {
+            return regions;
+        }
+        for (index, &source_row) in self.rows.iter().enumerate() {
+            if !changed.get(source_row).copied().unwrap_or(true) {
+                continue;
+            }
+            let y = self.top + index;
+            match regions.last_mut() {
+                Some(last) if last.y + last.height == y => last.height += 1,
+                _ => regions.push(Region {
+                    x: self.left,
+                    y,
+                    width: self.columns.len(),
+                    height: 1,
+                }),
+            }
+        }
+        return regions;
+    }
+
+    // `count` viewport rows from `first`
+    fn draw_rows(&self, frame: &[[u8; 3]], buffer: &mut [u32], first: usize, count: usize) {
         let width = self.window[0];
         if self.columns.is_empty() || buffer.len() < width * self.window[1] {
             return;
         }
-        for (index, &source_row) in self.rows.iter().enumerate() {
+        for index in first..first + count {
+            let source_row = self.rows[index];
             let start = (self.top + index) * width + self.left;
             let end = start + self.columns.len();
             if index > 0 && self.rows[index - 1] == source_row {
-                // this row's the same as the one above
+                // the row above is already right, written now or kept from the last frame
                 let (above, here) = buffer.split_at_mut(start);
                 let count = self.columns.len();
                 here[..count].copy_from_slice(&above[start - width..][..count]);
@@ -274,6 +328,96 @@ impl Scaler {
                 *target = pack(row[column]);
             }
         }
+    }
+}
+
+/// A rectangle of window pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Region {
+    fn damage(&self) -> Option<softbuffer::Rect> {
+        return Some(softbuffer::Rect {
+            x: u32::try_from(self.x).ok()?,
+            y: u32::try_from(self.y).ok()?,
+            width: NonZeroU32::new(u32::try_from(self.width).ok()?)?,
+            height: NonZeroU32::new(u32::try_from(self.height).ok()?)?,
+        });
+    }
+}
+
+/// Which rows of `current` differ from `previous`, or none when they can't be compared.
+pub fn changed_rows(current: &[[u8; 3]], previous: &[[u8; 3]], width: usize) -> Option<Vec<bool>> {
+    if width == 0 || current.len() != previous.len() {
+        return None;
+    }
+    let rows = current
+        .chunks_exact(width)
+        .zip(previous.chunks_exact(width));
+    return Some(rows.map(|(now, before)| now != before).collect());
+}
+
+/// What to do with a painted frame.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Nothing changed, so the window already shows it.
+    Skip,
+    /// Clear and write the whole window, present all of it.
+    Full,
+    /// Write and present only these regions; the rest of the buffer has to be the last frame.
+    Bands(Vec<Region>),
+}
+
+impl Plan {
+    /// A buffer that isn't the last one presented has older pixels than the bands assume. softbuffer
+    /// calls the last one age 1; the older ones would need the changes of several frames.
+    pub fn for_age(self, age: u8) -> Plan {
+        return match self {
+            Plan::Bands(_) if age != 1 => Plan::Full,
+            plan => plan,
+        };
+    }
+}
+
+/// Whether the window still shows the last painted frame, laid out like the next one.
+#[derive(Default)]
+pub struct Shown {
+    valid: bool,
+}
+
+impl Shown {
+    /// After anything that can leave the window's pixels lost or different: a resize, an expose,
+    /// a failed present.
+    pub fn forget(&mut self) {
+        self.valid = false;
+    }
+
+    pub fn remember(&mut self) {
+        self.valid = true;
+    }
+
+    /// `changed` is the source rows that differ from the last frame, none when that isn't known
+    /// (the filters are on). `same_layout` is whether `scaler` is the one the last frame used.
+    pub fn plan(&self, scaler: &Scaler, same_layout: bool, changed: Option<&[bool]>) -> Plan {
+        if !self.valid || !same_layout {
+            return Plan::Full;
+        }
+        let Some(changed) = changed else {
+            return match scaler.viewport_region() {
+                Some(viewport) => Plan::Bands(vec![viewport]),
+                None => Plan::Full,
+            };
+        };
+        let bands = scaler.bands(changed);
+        if bands.is_empty() {
+            return Plan::Skip;
+        }
+        return Plan::Bands(bands);
     }
 }
 
@@ -329,12 +473,16 @@ struct SoftwareRunner {
     scaler: Option<Scaler>,
     // what the surface was last made
     surface_size: [u32; 2],
+    shown: Shown,
+    // the OS asks for redraws too (an uncovered window), and those come as the same event
+    redraw_asked: bool,
     pacer: Pacer,
 }
 
 impl SoftwareRunner {
     fn resize_surface(&mut self, size: [u32; 2]) {
         self.surface_size = size;
+        self.shown.forget();
         if let [Some(width), Some(height)] = size.map(NonZeroU32::new) {
             if let Err(error) = self.surface.resize(width, height) {
                 crash_log::note(format!("Couldn't resize the software surface: {error}"));
@@ -354,6 +502,7 @@ impl SoftwareRunner {
     fn draw(&mut self) {
         let [width, height] = self.surface_size;
         if width == 0 || height == 0 {
+            self.shown.forget();
             return;
         }
         self.app.paint_frame();
@@ -361,21 +510,55 @@ impl SoftwareRunner {
         let window = [width as usize, height as usize];
         let source = [frame.width() as usize, frame.height() as usize];
         let viewport = self.app.viewport();
-        let scaler = match self.scaler.take() {
-            Some(scaler) if scaler.fits(viewport, source, window) => scaler,
-            _ => Scaler::new(viewport, source, window),
+        let (scaler, same_layout) = match self.scaler.take() {
+            Some(scaler) if scaler.fits(viewport, source, window) => (scaler, true),
+            _ => (Scaler::new(viewport, source, window), false),
         };
-        match self.surface.buffer_mut() {
-            Ok(mut buffer) => {
-                scaler.draw(frame.pixels(), &mut buffer);
-                self.app.lap(Phase::Scale);
-                if let Err(error) = buffer.present() {
-                    crash_log::note(format!("Couldn't show the software frame: {error}"));
+        let changed = self.app.previous_frame().and_then(|previous| {
+            return changed_rows(frame.pixels(), previous.pixels(), source[0]);
+        });
+        let plan = self.shown.plan(&scaler, same_layout, changed.as_deref());
+        let mut outcome = Outcome::Skipped;
+        if plan != Plan::Skip {
+            match self.surface.buffer_mut() {
+                Ok(mut buffer) => {
+                    let plan = plan.for_age(buffer.age());
+                    let shown = match &plan {
+                        Plan::Bands(regions) => {
+                            scaler.draw_regions(frame.pixels(), &mut buffer, regions);
+                            let damage: Option<Vec<_>> =
+                                regions.iter().map(Region::damage).collect();
+                            outcome =
+                                Outcome::Damaged(regions.iter().map(|r| r.height as u32).sum());
+                            self.app.lap(Phase::Scale);
+                            match damage {
+                                Some(damage) => buffer.present_with_damage(&damage),
+                                None => buffer.present(),
+                            }
+                        }
+                        _ => {
+                            scaler.draw(frame.pixels(), &mut buffer);
+                            outcome = Outcome::Full;
+                            self.app.lap(Phase::Scale);
+                            buffer.present()
+                        }
+                    };
+                    match shown {
+                        Ok(()) => self.shown.remember(),
+                        Err(error) => {
+                            self.shown.forget();
+                            crash_log::note(format!("Couldn't show the software frame: {error}"));
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.shown.forget();
+                    crash_log::note(format!("Couldn't get the software buffer: {error}"));
                 }
             }
-            Err(error) => crash_log::note(format!("Couldn't get the software buffer: {error}")),
         }
         self.scaler = Some(scaler);
+        self.app.set_outcome(outcome);
         self.app.lap(Phase::Present);
     }
 
@@ -389,6 +572,7 @@ impl SoftwareRunner {
                     return;
                 }
                 match event {
+                    WindowEvent::Focused(_) => self.shown.forget(),
                     WindowEvent::Resized(size) => self.resize_surface([size.width, size.height]),
                     WindowEvent::ScaleFactorChanged { new_inner_size, .. } => {
                         self.resize_surface([new_inner_size.width, new_inner_size.height])
@@ -398,10 +582,15 @@ impl SoftwareRunner {
             }
             Event::MainEventsCleared => {
                 if Instant::now() >= self.pacer.next {
+                    self.redraw_asked = true;
                     self.shell.window.request_redraw();
                 }
             }
             Event::RedrawRequested(_) => {
+                if !self.redraw_asked {
+                    self.shown.forget();
+                }
+                self.redraw_asked = false;
                 self.frame();
                 if self.shell.quit_requested && self.app.close_requested() {
                     *control_flow = ControlFlow::Exit;
@@ -472,6 +661,8 @@ pub fn run(
         translator: Translator::default(),
         scaler: None,
         surface_size: [0, 0],
+        shown: Shown::default(),
+        redraw_asked: false,
         pacer: Pacer { next: now },
     };
     runner.resize_surface([size.width, size.height]);
@@ -505,6 +696,140 @@ mod tests {
 
     fn view(x: f32, y: f32, w: f32, h: f32) -> Viewport {
         return Viewport { x, y, w, h };
+    }
+
+    fn region(y: usize, height: usize, x: usize, width: usize) -> Region {
+        return Region {
+            x,
+            y,
+            width,
+            height,
+        };
+    }
+
+    fn ready() -> Shown {
+        let mut shown = Shown::default();
+        shown.remember();
+        return shown;
+    }
+
+    #[test]
+    fn unchanged_rows_give_no_bands() {
+        let scaler = Scaler::new(view(0.0, 0.0, 4.0, 4.0), [4, 4], [4, 4]);
+        assert!(scaler.bands(&[false; 4]).is_empty());
+    }
+
+    #[test]
+    fn one_changed_row_is_one_band() {
+        let scaler = Scaler::new(view(1.0, 1.0, 4.0, 4.0), [4, 4], [6, 6]);
+        let bands = scaler.bands(&[false, false, true, false]);
+        assert_eq!(bands, vec![region(3, 1, 1, 4)]);
+    }
+
+    #[test]
+    fn neighbouring_rows_merge_and_gaps_split() {
+        let scaler = Scaler::new(view(0.0, 0.0, 3.0, 6.0), [3, 6], [3, 6]);
+        let bands = scaler.bands(&[true, true, false, true, false, true]);
+        assert_eq!(
+            bands,
+            vec![region(0, 2, 0, 3), region(3, 1, 0, 3), region(5, 1, 0, 3)]
+        );
+    }
+
+    #[test]
+    fn a_scaled_row_covers_all_its_window_rows() {
+        let scaler = Scaler::new(view(0.0, 0.0, 2.0, 6.0), [2, 2], [2, 8]);
+        let bands = scaler.bands(&[false, true]);
+        assert_eq!(bands, vec![region(3, 3, 0, 2)]);
+    }
+
+    #[test]
+    fn bands_stop_at_the_window_edge() {
+        let scaler = Scaler::new(view(-1.0, 2.0, 6.0, 6.0), [3, 3], [4, 5]);
+        let bands = scaler.bands(&[true; 3]);
+        assert_eq!(bands, vec![region(2, 3, 0, 4)]);
+        let rect = bands[0].damage().unwrap();
+        assert_eq!((rect.x, rect.y), (0, 2));
+        assert_eq!((rect.width.get(), rect.height.get()), (4, 3));
+    }
+
+    #[test]
+    fn drawing_bands_only_touches_them() {
+        let source = [2, 2];
+        let frame = [RED, RED, GREEN, GREEN];
+        let scaler = Scaler::new(view(0.0, 0.0, 2.0, 4.0), source, [2, 4]);
+        let mut buffer = vec![0xdead_beef; 8];
+        let bands = scaler.bands(&[false, true]);
+        scaler.draw_regions(&frame, &mut buffer, &bands);
+        let green = pack(GREEN);
+        assert_eq!(
+            buffer,
+            [
+                0xdead_beef,
+                0xdead_beef,
+                0xdead_beef,
+                0xdead_beef,
+                green,
+                green,
+                green,
+                green
+            ]
+        );
+    }
+
+    #[test]
+    fn changed_rows_compare_row_by_row() {
+        let before = [RED, RED, GREEN, GREEN, BLUE, BLUE];
+        let mut after = before;
+        after[3] = WHITE;
+        assert_eq!(
+            changed_rows(&after, &before, 2),
+            Some(vec![false, true, false])
+        );
+        assert_eq!(changed_rows(&before, &before, 2), Some(vec![false; 3]));
+        assert_eq!(changed_rows(&before[..4], &before, 2), None);
+        assert_eq!(changed_rows(&before, &before, 0), None);
+    }
+
+    #[test]
+    fn an_unchanged_frame_is_skipped() {
+        let scaler = Scaler::new(view(0.0, 0.0, 4.0, 4.0), [4, 4], [4, 4]);
+        let plan = ready().plan(&scaler, true, Some(&[false; 4]));
+        assert_eq!(plan, Plan::Skip);
+    }
+
+    #[test]
+    fn nothing_is_skipped_until_something_was_shown() {
+        let scaler = Scaler::new(view(0.0, 0.0, 4.0, 4.0), [4, 4], [4, 4]);
+        let mut shown = Shown::default();
+        assert_eq!(shown.plan(&scaler, true, Some(&[false; 4])), Plan::Full);
+        shown.remember();
+        assert_eq!(shown.plan(&scaler, true, Some(&[false; 4])), Plan::Skip);
+        // a resize, expose or focus change
+        shown.forget();
+        assert_eq!(shown.plan(&scaler, true, Some(&[false; 4])), Plan::Full);
+    }
+
+    #[test]
+    fn a_new_layout_is_never_skipped() {
+        let scaler = Scaler::new(view(0.0, 0.0, 4.0, 4.0), [4, 4], [4, 4]);
+        assert_eq!(ready().plan(&scaler, false, Some(&[false; 4])), Plan::Full);
+    }
+
+    #[test]
+    fn filtered_frames_are_never_skipped() {
+        let scaler = Scaler::new(view(1.0, 1.0, 4.0, 4.0), [4, 4], [6, 6]);
+        let plan = ready().plan(&scaler, true, None);
+        assert_eq!(plan, Plan::Bands(vec![region(1, 4, 1, 4)]));
+    }
+
+    #[test]
+    fn only_the_last_presented_buffer_can_be_patched() {
+        let bands = || Plan::Bands(vec![region(0, 1, 0, 1)]);
+        assert_eq!(bands().for_age(1), bands());
+        assert_eq!(bands().for_age(0), Plan::Full);
+        assert_eq!(bands().for_age(2), Plan::Full);
+        assert_eq!(Plan::Skip.for_age(0), Plan::Skip);
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub struct Profiling {
     interval: Duration,
     phases: [Duration; PHASE_COUNT],
     stopwatch: Stopwatch,
+    outcome: Outcome,
 }
 
 impl Profiling {
@@ -48,6 +49,7 @@ impl Profiling {
             interval: Duration::ZERO,
             phases: [Duration::ZERO; PHASE_COUNT],
             stopwatch: Stopwatch::start(),
+            outcome: Outcome::Full,
         };
     }
 
@@ -65,6 +67,11 @@ impl Profiling {
         self.frame_start = now;
         self.phases = [Duration::ZERO; PHASE_COUNT];
         self.stopwatch = Stopwatch::start();
+        self.outcome = Outcome::Full;
+    }
+
+    pub fn set_outcome(&mut self, outcome: Outcome) {
+        self.outcome = outcome;
     }
 
     /// Adds the time since the last lap, or the start of the frame, to `phase`.
@@ -77,7 +84,7 @@ impl Profiling {
             interval: self.interval,
             work: now.saturating_duration_since(self.frame_start),
             phases: self.phases,
-            outcome: Outcome::Full,
+            outcome: self.outcome,
             late,
         });
     }

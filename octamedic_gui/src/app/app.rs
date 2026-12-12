@@ -14,7 +14,7 @@ use octamedic_util::primitives::Flip;
 use rustuition::{
     gadget::Gadget,
     painter::Painter,
-    profiler::Phase,
+    profiler::{Outcome, Phase},
     rect::{Point, Rect},
     screen::{ScaleMode, Viewport},
     target::{Framebuffer, RenderTarget, Rgba},
@@ -207,6 +207,13 @@ impl App {
     pub fn lap(&mut self, phase: Phase) {
         if let Some(profiling) = &mut self.profiling {
             profiling.lap(phase);
+        }
+    }
+
+    /// How much of the window the frame being profiled presented.
+    pub fn set_outcome(&mut self, outcome: Outcome) {
+        if let Some(profiling) = &mut self.profiling {
+            profiling.set_outcome(outcome);
         }
     }
 
