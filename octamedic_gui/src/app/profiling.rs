@@ -15,7 +15,7 @@ use crate::app::profile_overlay::{Info, Overlay, RollingWindow};
 
 pub const FILE_NAME: &str = "profile.txt";
 
-/// What splits the profile into segments. Cheap to compare, so it can be checked every frame.
+/// What splits the profile into segments.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Conditions {
     /// Physical pixels.
@@ -27,15 +27,16 @@ pub struct Conditions {
     pub overlay: bool,
 }
 
-/// The profiler with the clock reading a frame needs. `App` only has one when the setting is on, so
-/// with it off there's no timing at all.
 pub struct Profiling {
     profiler: Profiler,
     renderer: String,
     session_start: Instant,
     conditions: Conditions,
     frame_start: Instant,
+    // the start of the last frame that ended, so a frame that was begun twice or never ended
+    // doesn't leave a short interval behind
     previous_start: Option<Instant>,
+    frame_open: bool,
     interval: Duration,
     phases: [Duration; PHASE_COUNT],
     stopwatch: Stopwatch,
@@ -55,6 +56,7 @@ impl Profiling {
             conditions,
             frame_start: now,
             previous_start: None,
+            frame_open: false,
             interval: Duration::ZERO,
             phases: [Duration::ZERO; PHASE_COUNT],
             stopwatch: Stopwatch::start(),
@@ -64,6 +66,7 @@ impl Profiling {
         };
     }
 
+    /// A frame that's still open from before is dropped.
     pub fn begin_frame(&mut self, conditions: Conditions) {
         if conditions != self.conditions {
             if conditions.overlay && !self.conditions.overlay {
@@ -78,8 +81,8 @@ impl Profiling {
         self.interval = self
             .previous_start
             .map_or(Duration::ZERO, |previous| now.duration_since(previous));
-        self.previous_start = Some(now);
         self.frame_start = now;
+        self.frame_open = true;
         if conditions.overlay {
             let info = Info {
                 renderer: &self.renderer,
@@ -103,6 +106,11 @@ impl Profiling {
     }
 
     pub fn end_frame(&mut self, now: Instant, late: bool) {
+        if !self.frame_open {
+            return;
+        }
+        self.frame_open = false;
+        self.previous_start = Some(self.frame_start);
         let frame = Frame {
             interval: self.interval,
             work: now.saturating_duration_since(self.frame_start),
@@ -116,7 +124,6 @@ impl Profiling {
         self.profiler.record(&frame);
     }
 
-    /// Does nothing unless the overlay is shown.
     pub fn render_overlay(&self, area: Rect, painter: &mut Painter) {
         if self.conditions.overlay {
             self.overlay.render(area, painter);
@@ -144,7 +151,7 @@ fn segment_key(renderer: &str, conditions: Conditions) -> SegmentKey {
     };
 }
 
-/// Writes through a temporary file, so a crash halfway never leaves a broken `profile.txt`.
+// through a temporary file, so a crash halfway never leaves a broken profile.txt
 pub fn write(folder: &Path, text: &str) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     let temporary = folder.join(format!("{FILE_NAME}.tmp"));
@@ -228,7 +235,29 @@ mod tests {
     }
 
     #[test]
-    fn frames_are_counted_per_segment() {
+    fn a_frame_begun_twice_is_one_frame_with_the_full_interval() {
+        let conditions = Conditions {
+            window: (1280, 1024),
+            video: VideoStandard::Pal,
+            filters: 0,
+            overlay: false,
+        };
+        let mut profiling = Profiling::new("software", conditions);
+        profiling.begin_frame(conditions);
+        profiling.end_frame(Instant::now(), false);
+        std::thread::sleep(Duration::from_millis(30));
+        profiling.begin_frame(conditions);
+        profiling.lap(Phase::Update);
+        profiling.begin_frame(conditions);
+        assert_eq!(profiling.phases, [Duration::ZERO; PHASE_COUNT]);
+        assert!(profiling.interval >= Duration::from_millis(30));
+        profiling.end_frame(Instant::now(), false);
+        profiling.end_frame(Instant::now(), false);
+        assert!(profiling.report().contains("warm-up 2)"));
+    }
+
+    #[test]
+    fn segments_still_in_warm_up_are_left_out_of_the_report() {
         let conditions = Conditions {
             window: (1280, 1024),
             video: VideoStandard::Pal,
@@ -244,9 +273,11 @@ mod tests {
             ..conditions
         };
         profiling.begin_frame(wider);
+        profiling.end_frame(Instant::now(), false);
         let report = profiling.report();
-        assert!(report.contains("1280x1024, PAL, software, filters: none"));
-        assert!(report.contains("1920x1080, PAL, software, filters: none"));
+        assert!(report.contains("== Total"));
+        assert!(report.contains("warm-up 2)"));
+        assert!(!report.contains("1920x1080"));
         assert!(report.contains("Renderer:       software"));
     }
 }

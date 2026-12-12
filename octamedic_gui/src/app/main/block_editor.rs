@@ -477,7 +477,7 @@ impl BlockEditor {
     ) {
         let scopes = state.is_playing() && state.active_meters().scopes;
         if scopes {
-            self.prepare_ink(state.cursor.line, pattern, layout, area);
+            self.collect_scope_ink(state.cursor.line, pattern, layout, area);
         }
         for index in 0..layout.tracks.min(SCOPE_CHANNELS) {
             if scopes {
@@ -491,27 +491,28 @@ impl BlockEditor {
 
     // the text under the scopes is the same for every run on a row, so its ink is worked out once
     // a frame instead of once per run
-    fn prepare_ink(
+    fn collect_scope_ink(
         &mut self,
         cursor_line: usize,
         pattern: &OctamedicPattern,
         layout: &Layout,
         area: Rect,
     ) {
-        let under = (0..layout.tracks.min(SCOPE_CHANNELS)).map(|index| {
+        let reached = (0..layout.tracks.min(SCOPE_CHANNELS)).map(|index| {
             let scope = scope_area(area, index);
             return layout.tracks_under(scope.x, scope.right());
         });
-        let (mut first, mut end) = (usize::MAX, 0);
-        for tracks in under {
-            first = first.min(tracks.start);
-            end = end.max(tracks.end);
-        }
+        let first = reached
+            .clone()
+            .map(|tracks| tracks.start)
+            .min()
+            .unwrap_or(0);
+        let end = reached.map(|tracks| tracks.end).max().unwrap_or(0);
         let tracks = first..end.max(first);
         let top = scope_area(area, 0).y;
         let rows = (top - area.y) / CHAR_HEIGHT..(area.h - 1) / CHAR_HEIGHT + 1;
         self.ink
-            .fill(cursor_line, pattern, layout, area, rows, tracks);
+            .collect(cursor_line, pattern, layout, area, rows, tracks);
     }
 
     fn paint_scope(&self, index: usize, layout: &Layout, area: Rect, painter: &mut Painter) {
@@ -1120,7 +1121,7 @@ struct ScopeInk {
 }
 
 impl ScopeInk {
-    fn fill(
+    fn collect(
         &mut self,
         cursor_line: usize,
         pattern: &OctamedicPattern,
@@ -1316,7 +1317,7 @@ mod tests {
                 paint_scope_per_run(scope, index, 3, &pattern, &layout, area, &mut painter);
             }
             let mut painter = Painter::new(&mut actual, &state.palette);
-            editor.prepare_ink(3, &pattern, &layout, area);
+            editor.collect_scope_ink(3, &pattern, &layout, area);
             for index in 0..layout.tracks.min(SCOPE_CHANNELS) {
                 editor.paint_scope(index, &layout, area, &mut painter);
             }

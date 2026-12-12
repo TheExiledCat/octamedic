@@ -7,10 +7,15 @@ use rustuition::{
 };
 
 /// About ten seconds at 60 Hz.
-pub const WINDOW_FRAMES: usize = 600;
+const WINDOW_FRAMES: usize = 600;
 /// How often the numbers change, so the overlay's pixels hold still in between and unchanged
 /// frames can still be skipped.
-pub const REFRESH: Duration = Duration::from_millis(500);
+const REFRESH: Duration = Duration::from_millis(500);
+
+/// The fractions of the slowest frames for the "1% low" and "0.1% low" lines.
+const LOW: f64 = 0.01;
+const LOWEST: f64 = 0.001;
+const SECOND: Duration = Duration::from_secs(1);
 
 const LINES: usize = 7;
 const LINE_CHARS: i32 = 24;
@@ -36,18 +41,18 @@ pub struct RollingWindow {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct WindowStats {
-    pub fps_last_second: f64,
-    pub average_fps: f64,
-    pub low_fps: f64,
-    pub lowest_fps: f64,
-    pub work_average: Duration,
-    pub work_max: Duration,
-    pub biggest_phase: Phase,
-    pub biggest_phase_average: Duration,
-    pub skipped: u32,
-    pub damaged: u32,
-    pub late: u32,
+struct WindowStats {
+    fps_last_second: f64,
+    average_fps: f64,
+    low_fps: f64,
+    lowest_fps: f64,
+    work_average: Duration,
+    work_max: Duration,
+    biggest_phase: Phase,
+    biggest_phase_average: Duration,
+    skipped: u32,
+    damaged: u32,
+    late: u32,
 }
 
 impl RollingWindow {
@@ -72,24 +77,22 @@ impl RollingWindow {
         self.len = 0;
     }
 
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         return self.len;
     }
 
     // oldest first
     fn frames(&self) -> impl DoubleEndedIterator<Item = &Frame> {
-        let start = (self.next + WINDOW_FRAMES - self.len) % WINDOW_FRAMES;
-        return (0..self.len).map(move |at| &self.frames[(start + at) % WINDOW_FRAMES]);
+        return oldest_first(&self.frames, self.next, self.len);
     }
 
-    pub fn stats(&mut self) -> WindowStats {
+    fn stats(&mut self) -> WindowStats {
         self.intervals.clear();
         self.work.clear();
         let mut phases = [Duration::ZERO; PHASE_COUNT];
         let (mut skipped, mut damaged, mut late) = (0, 0, 0);
-        let start = (self.next + WINDOW_FRAMES - self.len) % WINDOW_FRAMES;
-        for at in 0..self.len {
-            let frame = &self.frames[(start + at) % WINDOW_FRAMES];
+        for frame in oldest_first(&self.frames, self.next, self.len) {
             // the first frame has no frame before it to measure from
             if !frame.interval.is_zero() {
                 self.intervals.record(frame.interval);
@@ -114,8 +117,8 @@ impl RollingWindow {
         return WindowStats {
             fps_last_second: self.fps_last_second(),
             average_fps: profiler::average_fps(&self.intervals),
-            low_fps: profiler::low_fps(&self.intervals, 0.01),
-            lowest_fps: profiler::low_fps(&self.intervals, 0.001),
+            low_fps: profiler::low_fps(&self.intervals, LOW),
+            lowest_fps: profiler::low_fps(&self.intervals, LOWEST),
             work_average: profiler::mean(&self.work),
             work_max: self.work.max(),
             biggest_phase: biggest,
@@ -135,7 +138,7 @@ impl RollingWindow {
         {
             frames += 1;
             time += frame.interval;
-            if time >= Duration::from_secs(1) {
+            if time >= SECOND {
                 break;
             }
         }
@@ -146,6 +149,15 @@ impl RollingWindow {
     }
 }
 
+fn oldest_first(
+    frames: &[Frame],
+    next: usize,
+    len: usize,
+) -> impl DoubleEndedIterator<Item = &Frame> {
+    let start = (next + WINDOW_FRAMES - len) % WINDOW_FRAMES;
+    return (0..len).map(move |at| &frames[(start + at) % WINDOW_FRAMES]);
+}
+
 pub struct Info<'a> {
     pub renderer: &'a str,
     /// Physical pixels.
@@ -153,14 +165,14 @@ pub struct Info<'a> {
     pub target_fps: u32,
 }
 
-pub fn lines(info: &Info, stats: &WindowStats) -> [String; LINES] {
+fn lines(info: &Info, stats: &WindowStats) -> [String; LINES] {
     let milliseconds = |time: Duration| time.as_secs_f64() * 1000.0;
     return [
         format!("{} {}x{}", info.renderer, info.window.0, info.window.1),
         format!("fps {:.1} of {}", stats.fps_last_second, info.target_fps),
         format!("10s avg {:.1}", stats.average_fps),
-        format!("1% low {:.1}", stats.low_fps),
-        format!("0.1% low {:.1}", stats.lowest_fps),
+        format!("{}% low {:.1}", LOW * 100.0, stats.low_fps),
+        format!("{}% low {:.1}", LOWEST * 100.0, stats.lowest_fps),
         format!(
             "work {:.1}/{:.1}ms {} {:.1}",
             milliseconds(stats.work_average),
@@ -177,7 +189,7 @@ pub fn lines(info: &Info, stats: &WindowStats) -> [String; LINES] {
 
 /// The box at the bottom right of `area`, over the graphs and the info line, which is the least
 /// that's needed on screen.
-pub fn box_rect(area: Rect) -> Rect {
+fn box_rect(area: Rect) -> Rect {
     let width = BOX_WIDTH.min(area.w);
     let height = BOX_HEIGHT.min(area.h);
     return Rect::new(area.right() - width, area.bottom() - height, width, height);

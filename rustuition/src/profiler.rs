@@ -1,26 +1,17 @@
-//! Frame timing statistics in fixed memory, and a plain-text report of them.
-//!
-//! The caller measures and passes in `Duration`s, so nothing here reads a clock except the small
-//! [`Stopwatch`] helper, and nothing knows about files or windows. Frames are grouped into
-//! segments by a [`SegmentKey`] (window size, renderer and so on) so a session can be compared
-//! maximised versus windowed, with and without filters.
-//!
-//! Frame intervals and work times are kept in [`Histogram`]s of 10 µs buckets up to 100 ms, with
-//! one overflow bucket and the exact minimum, maximum and sum. Every phase gets the same fine
-//! histogram: a histogram is about 40 KB, so a segment (seven of them) is about 280 KB, which is
-//! cheap enough that log-spaced buckets weren't worth the lost accuracy.
+//! Frame timing statistics in fixed memory, grouped into segments (window size, renderer and so
+//! on), and a plain-text report of them. Times are measured by the caller and passed in.
 
 use std::{
     fmt::Write,
     time::{Duration, Instant},
 };
 
-pub const BUCKET_WIDTH: Duration = Duration::from_micros(10);
-pub const BUCKET_COUNT: usize = 10_000;
-/// Frames in the first second after a segment starts aren't counted in the statistics.
-pub const WARM_UP: Duration = Duration::from_secs(1);
-
+/// Histograms have 10 µs buckets up to 100 ms and an overflow bucket after that, about 40 KB each.
 const BUCKET_NANOS: u64 = 10_000;
+const BUCKET_COUNT: usize = 10_000;
+/// Frames in the first second after a segment starts aren't counted in the statistics.
+const WARM_UP: Duration = Duration::from_secs(1);
+pub const PHASE_COUNT: usize = 5;
 
 #[derive(Clone)]
 pub struct Histogram {
@@ -31,12 +22,6 @@ pub struct Histogram {
     overflow_sum: u64,
     min: u64,
     max: u64,
-}
-
-impl Default for Histogram {
-    fn default() -> Self {
-        return Self::new();
-    }
 }
 
 impl Histogram {
@@ -78,10 +63,6 @@ impl Histogram {
         return self.count;
     }
 
-    pub fn sum(&self) -> Duration {
-        return Duration::from_nanos(self.sum);
-    }
-
     /// Zero when empty.
     pub fn min(&self) -> Duration {
         if self.count == 0 {
@@ -92,11 +73,6 @@ impl Histogram {
 
     pub fn max(&self) -> Duration {
         return Duration::from_nanos(self.max);
-    }
-
-    /// How many values were 100 ms or more.
-    pub fn overflow(&self) -> u32 {
-        return self.buckets[BUCKET_COUNT];
     }
 
     /// A value standing for everything in a bucket: its lower edge, kept inside what was really
@@ -146,7 +122,7 @@ pub fn average_fps(intervals: &Histogram) -> f64 {
     if intervals.sum == 0 {
         return 0.0;
     }
-    return intervals.count as f64 / intervals.sum().as_secs_f64();
+    return intervals.count as f64 / Duration::from_nanos(intervals.sum).as_secs_f64();
 }
 
 /// The average FPS over the slowest `fraction` of the frames (0.01 for the "1% low", at least one
@@ -211,8 +187,6 @@ impl Phase {
     }
 }
 
-pub const PHASE_COUNT: usize = 5;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Full,
@@ -269,9 +243,6 @@ pub struct Stats {
     pub damaged_rows: u64,
     pub skipped: u64,
     pub late: u64,
-    pub warm_up: u64,
-    /// All frame intervals, warm-up included.
-    pub elapsed: Duration,
 }
 
 impl Stats {
@@ -285,8 +256,6 @@ impl Stats {
             damaged_rows: 0,
             skipped: 0,
             late: 0,
-            warm_up: 0,
-            elapsed: Duration::ZERO,
         };
     }
 
@@ -315,71 +284,92 @@ impl Stats {
     }
 }
 
-pub struct Segment {
-    pub key: SegmentKey,
-    pub stats: Stats,
+struct Segment {
+    key: SegmentKey,
+    /// Only there once the warm-up is over, so that sizes passed through while dragging a window
+    /// edge don't each cost a set of histograms.
+    stats: Option<Stats>,
+    /// All frame intervals, warm-up included.
+    elapsed: Duration,
+    warm_up_frames: u64,
     warm_up_left: Duration,
+}
+
+impl Segment {
+    fn new(key: SegmentKey) -> Self {
+        return Self {
+            key,
+            stats: None,
+            elapsed: Duration::ZERO,
+            warm_up_frames: 0,
+            warm_up_left: WARM_UP,
+        };
+    }
 }
 
 pub struct Profiler {
     total: Stats,
+    total_elapsed: Duration,
+    total_warm_up: u64,
     segments: Vec<Segment>,
     current: usize,
 }
 
 impl Profiler {
     pub fn new(key: SegmentKey) -> Self {
-        let mut profiler = Self {
+        return Self {
             total: Stats::new(),
-            segments: Vec::new(),
+            total_elapsed: Duration::ZERO,
+            total_warm_up: 0,
+            segments: vec![Segment::new(key)],
             current: 0,
         };
-        profiler.set_segment(key);
-        return profiler;
     }
 
     /// Call when any part of the key may have changed. The same key as now does nothing, one seen
     /// before continues that segment, and either way a change starts a new warm-up.
     pub fn set_segment(&mut self, key: SegmentKey) {
-        if !self.segments.is_empty() && self.segments[self.current].key == key {
+        if self.segments[self.current].key == key {
             return;
         }
         self.current = match self.segments.iter().position(|segment| segment.key == key) {
             Some(index) => index,
             None => {
-                self.segments.push(Segment {
-                    key,
-                    stats: Stats::new(),
-                    warm_up_left: WARM_UP,
-                });
+                self.segments.push(Segment::new(key));
                 self.segments.len() - 1
             }
         };
         self.segments[self.current].warm_up_left = WARM_UP;
     }
 
-    /// Doesn't allocate.
+    /// Allocates the segment's histograms on the first frame after its warm-up, and not otherwise.
     pub fn record(&mut self, frame: &Frame) {
         let segment = &mut self.segments[self.current];
-        segment.stats.elapsed += frame.interval;
-        self.total.elapsed += frame.interval;
+        segment.elapsed += frame.interval;
+        self.total_elapsed += frame.interval;
         if !segment.warm_up_left.is_zero() {
             segment.warm_up_left = segment.warm_up_left.saturating_sub(frame.interval);
-            segment.stats.warm_up += 1;
-            self.total.warm_up += 1;
+            segment.warm_up_frames += 1;
+            self.total_warm_up += 1;
             return;
         }
-        segment.stats.record(frame);
+        segment.stats.get_or_insert_with(Stats::new).record(frame);
         self.total.record(frame);
     }
 
-    pub fn total(&self) -> &Stats {
+    #[cfg(test)]
+    fn total(&self) -> &Stats {
         return &self.total;
     }
 
-    /// In the order they were first used.
-    pub fn segments(&self) -> &[Segment] {
-        return &self.segments;
+    /// The segments that got past their warm-up, in the order they were first used.
+    #[cfg(test)]
+    fn reported(&self) -> Vec<(&SegmentKey, &Stats)> {
+        return self
+            .segments
+            .iter()
+            .filter_map(|segment| segment.stats.as_ref().map(|stats| (&segment.key, stats)))
+            .collect();
     }
 
     pub fn report(&self, header: &ReportHeader) -> String {
@@ -397,12 +387,15 @@ impl Profiler {
         let _ = writeln!(text);
         write_section(
             &mut text,
-            &format!("Total ({})", clock(self.total.elapsed)),
+            &format!("Total ({})", clock(self.total_elapsed)),
             &self.total,
+            self.total_warm_up,
         );
         for segment in &self.segments {
-            let title = format!("{} ({})", segment.key.title(), clock(segment.stats.elapsed));
-            write_section(&mut text, &title, &segment.stats);
+            if let Some(stats) = &segment.stats {
+                let title = format!("{} ({})", segment.key.title(), clock(segment.elapsed));
+                write_section(&mut text, &title, stats, segment.warm_up_frames);
+            }
         }
         let _ = writeln!(text);
         let _ = writeln!(
@@ -487,7 +480,7 @@ fn timing_line(histogram: &Histogram) -> String {
     );
 }
 
-fn write_section(text: &mut String, title: &str, stats: &Stats) {
+fn write_section(text: &mut String, title: &str, stats: &Stats, warm_up: u64) {
     let _ = writeln!(text, "== {title} ==");
     let frames = stats.frames();
     let mut counts = format!(
@@ -507,7 +500,7 @@ fn write_section(text: &mut String, title: &str, stats: &Stats) {
         counts,
         ", skipped {}, warm-up {})",
         grouped(stats.skipped),
-        grouped(stats.warm_up)
+        grouped(warm_up)
     );
     let _ = writeln!(text, "Frames:         {counts}");
     if frames == 0 {
@@ -628,11 +621,14 @@ mod tests {
         assert_eq!(histogram.buckets[0], 2);
         assert_eq!(histogram.buckets[1], 1);
         assert_eq!(histogram.buckets[BUCKET_COUNT - 1], 1);
-        assert_eq!(histogram.overflow(), 2);
+        assert_eq!(histogram.buckets[BUCKET_COUNT], 2);
         assert_eq!(histogram.count(), 6);
         assert_eq!(histogram.min(), Duration::ZERO);
         assert_eq!(histogram.max(), millis(250));
-        assert_eq!(histogram.sum(), micros(9 + 10 + 99_999) + millis(350));
+        assert_eq!(
+            histogram.sum,
+            (micros(9 + 10 + 99_999) + millis(350)).as_nanos() as u64
+        );
         assert_eq!(percentile(&histogram, 1.0), millis(250));
     }
 
@@ -688,12 +684,12 @@ mod tests {
     fn warm_up_isnt_counted() {
         let mut profiler = Profiler::new(key(1920, false));
         warm_up(&mut profiler);
-        assert_eq!(profiler.total().warm_up, 50);
+        assert_eq!(profiler.total_warm_up, 50);
         assert_eq!(profiler.total().frames(), 0);
         profiler.record(&frame(millis(20), Outcome::Full));
         assert_eq!(profiler.total().frames(), 1);
         assert_eq!(profiler.total().interval.count(), 1);
-        assert_eq!(profiler.total().elapsed, millis(1020));
+        assert_eq!(profiler.total_elapsed, millis(1020));
     }
 
     #[test]
@@ -709,12 +705,12 @@ mod tests {
         profiler.set_segment(key(1920, false));
         warm_up(&mut profiler);
         profiler.record(&frame(millis(20), Outcome::Skipped));
-        let segments = profiler.segments();
+        let segments = profiler.reported();
         assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0].key.window.0, 1920);
-        assert_eq!(segments[0].stats.frames(), 2);
-        assert_eq!(segments[0].stats.warm_up, 100);
-        assert_eq!(segments[1].stats.frames(), 2);
+        assert_eq!(segments[0].0.window.0, 1920);
+        assert_eq!(segments[0].1.frames(), 2);
+        assert_eq!(profiler.segments[0].warm_up_frames, 100);
+        assert_eq!(segments[1].1.frames(), 2);
         assert_eq!(profiler.total().frames(), 4);
     }
 
@@ -722,7 +718,54 @@ mod tests {
     fn overlay_makes_its_own_segment() {
         let mut profiler = Profiler::new(key(1920, false));
         profiler.set_segment(key(1920, true));
-        assert_eq!(profiler.segments().len(), 2);
+        assert_eq!(profiler.segments.len(), 2);
+    }
+
+    #[test]
+    fn sizes_passed_through_while_dragging_allocate_nothing() {
+        let mut profiler = Profiler::new(key(1920, false));
+        warm_up(&mut profiler);
+        profiler.record(&frame(millis(20), Outcome::Full));
+        for width in 1000..1100 {
+            profiler.set_segment(key(width, false));
+            for _ in 0..3 {
+                profiler.record(&frame(millis(20), Outcome::Full));
+            }
+        }
+        assert_eq!(profiler.segments.len(), 101);
+        assert_eq!(profiler.reported().len(), 1);
+        assert_eq!(profiler.total().frames(), 1);
+        assert_eq!(profiler.total_warm_up, 50 + 300);
+        let header = ReportHeader {
+            app_version: String::new(),
+            date: String::new(),
+            session_length: Duration::ZERO,
+            os: String::new(),
+            renderer: String::new(),
+        };
+        let report = profiler.report(&header);
+        assert!(!report.contains("No frames outside warm-up"));
+        assert!(!report.contains("1050x1080"));
+        assert!(report.contains("warm-up 350"));
+    }
+
+    #[test]
+    fn a_segment_seen_again_adds_to_what_it_has() {
+        let mut profiler = Profiler::new(key(1920, false));
+        warm_up(&mut profiler);
+        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.set_segment(key(1280, false));
+        profiler.record(&frame(millis(20), Outcome::Full));
+        profiler.set_segment(key(1920, false));
+        profiler.record(&frame(millis(20), Outcome::Full));
+        assert_eq!(profiler.reported().len(), 1);
+        assert_eq!(profiler.reported()[0].1.frames(), 1);
+        for _ in 0..49 {
+            profiler.record(&frame(millis(20), Outcome::Full));
+        }
+        profiler.record(&frame(millis(20), Outcome::Full));
+        assert_eq!(profiler.reported()[0].1.frames(), 2);
+        assert_eq!(profiler.segments[0].warm_up_frames, 100);
     }
 
     #[test]
@@ -830,7 +873,7 @@ Percentiles are accurate to 10 µs. Present is CPU time only, GPU time isn't inc
         let per_frame = start.elapsed().as_nanos() as f64 / FRAMES as f64;
         println!("profiler record: {per_frame:.1} ns per frame");
         assert_eq!(
-            profiler.total().warm_up + profiler.total().frames(),
+            profiler.total_warm_up + profiler.total().frames(),
             FRAMES as u64
         );
     }

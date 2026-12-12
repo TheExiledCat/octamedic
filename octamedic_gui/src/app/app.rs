@@ -73,13 +73,7 @@ pub struct App {
     drawable_size: [f32; 2],
     // painted into the screen in memory when it's filtered
     cursor_pixels: CursorPixels,
-    // the screen is painted into one and the other still holds the frame before
-    frames: [Framebuffer; 2],
-    painting: usize,
-    // the last frame's buffer is only worth comparing against if it was painted the same way
-    previous_usable: bool,
-    // the frame after the filters, which can be bigger than the screen
-    filtered: Option<Framebuffer>,
+    buffers: FrameBuffers,
     scale_mode: ScaleMode,
     viewport: Viewport,
     window_shape: WindowShape,
@@ -140,10 +134,7 @@ impl App {
             profiling: None,
             drawable_size,
             cursor_pixels: CursorPixels::decode(CURSOR)?,
-            frames: [Framebuffer::new(0, 0), Framebuffer::new(0, 0)],
-            painting: 0,
-            previous_usable: false,
-            filtered: None,
+            buffers: FrameBuffers::new(),
             // fills the window at any size, not just whole steps
             scale_mode: ScaleMode::Fit,
             viewport: Viewport::default(),
@@ -203,26 +194,23 @@ impl App {
         };
     }
 
-    /// Adds the time since the last lap to `phase` of the frame being profiled. Does nothing with
-    /// the profiler off.
-    pub fn lap(&mut self, phase: Phase) {
+    fn profile(&mut self, action: impl FnOnce(&mut Profiling)) {
         if let Some(profiling) = &mut self.profiling {
-            profiling.lap(phase);
+            action(profiling);
         }
     }
 
-    /// How much of the window the frame being profiled presented.
+    pub fn lap(&mut self, phase: Phase) {
+        self.profile(|profiling| profiling.lap(phase));
+    }
+
     pub fn set_outcome(&mut self, outcome: Outcome) {
-        if let Some(profiling) = &mut self.profiling {
-            profiling.set_outcome(outcome);
-        }
+        self.profile(|profiling| profiling.set_outcome(outcome));
     }
 
     /// `late` is whether the frame missed its time, from `next_frame_time`.
     pub fn end_frame(&mut self, now: Instant, late: bool) {
-        if let Some(profiling) = &mut self.profiling {
-            profiling.end_frame(now, late);
-        }
+        self.profile(|profiling| profiling.end_frame(now, late));
     }
 
     // the one place a profile gets written, once, as the app really closes
@@ -318,27 +306,13 @@ impl App {
     /// [`frame`](Self::frame).
     pub fn paint_frame(&mut self) {
         let area = screen(self.video).rect();
-        let was_filtered = self.filtered.take().is_some();
-        let mut frame = if self.filters_on() {
-            // the filters take the frame and can hand back a bigger one, so it isn't reused
-            Framebuffer::new(area.w, area.h)
-        } else {
-            self.painting = 1 - self.painting;
-            std::mem::replace(&mut self.frames[self.painting], Framebuffer::new(0, 0))
-        };
-        let reused = frame.width() == area.w && frame.height() == area.h;
-        if reused {
-            frame.set_clip(frame.bounds());
-            frame.clear(Rgba::rgb(0, 0, 0));
-        } else {
-            frame = Framebuffer::new(area.w, area.h);
-        }
+        let filters_on = self.filters_on();
+        let mut frame = self.buffers.next_buffer(area, filters_on);
         self.paint(&mut frame);
         self.cursor_pixels.paint(&mut frame, self.pointer);
         self.lap(Phase::Paint);
-        if !self.filters_on() {
-            self.previous_usable = !was_filtered && self.frames[1 - self.painting].bounds() == area;
-            self.frames[self.painting] = frame;
+        if !filters_on {
+            self.buffers.keep(frame);
             return;
         }
         // curvature gets the pixels enlarged as far as the window shows, so it doesn't drop whole
@@ -348,26 +322,20 @@ impl App {
             self.viewport.h / area.h as f32,
         ];
         let finer = shown.map(|scale| (scale.floor() as i32).clamp(1, MAX_FILTER_SCALE));
-        self.filtered = Some(self.state.screen_filters.apply(frame, finer));
-        self.previous_usable = false;
+        self.buffers
+            .keep_filtered(self.state.screen_filters.apply(frame, finer));
         self.lap(Phase::Filters);
     }
 
     /// What [`paint_frame`](Self::paint_frame) last painted.
     pub fn frame(&self) -> &Framebuffer {
-        return match &self.filtered {
-            Some(filtered) => filtered,
-            None => &self.frames[self.painting],
-        };
+        return self.buffers.current();
     }
 
     /// The frame before [`frame`](Self::frame), to compare against without a copy. `None` unless
     /// both were painted unfiltered at the same size.
     pub fn previous_frame(&self) -> Option<&Framebuffer> {
-        if !self.previous_usable {
-            return None;
-        }
-        return Some(&self.frames[1 - self.painting]);
+        return self.buffers.previous();
     }
 
     /// The screens and dialogs, without the pointer.
@@ -383,12 +351,8 @@ impl App {
 
     /// Once a frame, before it's painted.
     pub fn update(&mut self, host: &mut impl Host) {
-        if self.profiling.is_some() {
-            let conditions = self.conditions();
-            if let Some(profiling) = &mut self.profiling {
-                profiling.begin_frame(conditions);
-            }
-        }
+        let conditions = self.conditions();
+        self.profile(|profiling| profiling.begin_frame(conditions));
         if self.titled != Some(self.video) {
             self.titled = Some(self.video);
             host.set_title(&window_title(self.video));
@@ -562,11 +526,74 @@ impl App {
     }
 }
 
-/// When a frame is due.
 pub struct Schedule {
     pub at: Instant,
-    /// The previous schedule's time had passed already, so this one starts over from now.
+    /// The previous frame's time had passed already, so this one starts over from now.
     pub late: bool,
+}
+
+/// The screen is painted into one of two buffers while the other still holds the frame before, so
+/// the two can be compared.
+struct FrameBuffers {
+    frames: [Framebuffer; 2],
+    painting: usize,
+    // the last frame's buffer is only worth comparing against if it was painted the same way
+    previous_usable: bool,
+    // the frame after the filters, which can be bigger than the screen
+    filtered: Option<Framebuffer>,
+}
+
+impl FrameBuffers {
+    fn new() -> Self {
+        return Self {
+            frames: [Framebuffer::new(0, 0), Framebuffer::new(0, 0)],
+            painting: 0,
+            previous_usable: false,
+            filtered: None,
+        };
+    }
+
+    /// A black buffer the size of `area`. Filters take the buffer and can hand back a bigger one,
+    /// so with them on it's always a new one.
+    fn next_buffer(&mut self, area: Rect, filters_on: bool) -> Framebuffer {
+        let was_filtered = self.filtered.take().is_some();
+        if filters_on {
+            self.previous_usable = false;
+            return Framebuffer::new(area.w, area.h);
+        }
+        self.painting = 1 - self.painting;
+        self.previous_usable = !was_filtered && self.frames[1 - self.painting].bounds() == area;
+        let mut frame = std::mem::replace(&mut self.frames[self.painting], Framebuffer::new(0, 0));
+        if frame.bounds() == area {
+            frame.set_clip(area);
+            frame.clear(Rgba::rgb(0, 0, 0));
+        } else {
+            frame = Framebuffer::new(area.w, area.h);
+        }
+        return frame;
+    }
+
+    fn keep(&mut self, frame: Framebuffer) {
+        self.frames[self.painting] = frame;
+    }
+
+    fn keep_filtered(&mut self, frame: Framebuffer) {
+        self.filtered = Some(frame);
+    }
+
+    fn current(&self) -> &Framebuffer {
+        return match &self.filtered {
+            Some(filtered) => filtered,
+            None => &self.frames[self.painting],
+        };
+    }
+
+    fn previous(&self) -> Option<&Framebuffer> {
+        if !self.previous_usable {
+            return None;
+        }
+        return Some(&self.frames[1 - self.painting]);
+    }
 }
 
 pub fn next_frame_time(previous: Instant, period: Duration, now: Instant) -> Schedule {
