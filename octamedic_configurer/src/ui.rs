@@ -7,8 +7,8 @@ use ratatui::{
 };
 
 use crate::app::{
-    App, ConfirmDialog, HitAreas, HitTarget, InputMode, ListItem, ListLine, NumberEdit, Picker,
-    Question, StatusTone, keep_visible,
+    App, ConfirmDialog, HitAreas, HitTarget, InputMode, ListItem, ListLine, Picker, Question,
+    StatusTone, TextEdit, keep_visible,
 };
 
 const LABEL_WIDTH: usize = 22;
@@ -89,7 +89,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) -> HitAreas {
     let hint = match &app.mode {
         InputMode::Browse => " Arrows move | Enter change | S save | R start | O folder | Q quit",
         InputMode::Pick(_) => " Up/Down choose | Enter pick | Esc cancel",
-        InputMode::Number(_) => " Type a number | Up/Down change by 1 | Enter ok | Esc cancel",
+        InputMode::Edit(edit) if edit.number => {
+            " Type a number | Up/Down change by 1 | Enter ok | Esc cancel"
+        }
+        InputMode::Edit(_) => " Type the new text | Enter ok | Esc cancel",
         InputMode::Confirm(_) => " Left/Right choose | Enter ok | Esc cancel",
     };
     frame.render_widget(Paragraph::new(hint).style(grey()), keys);
@@ -97,7 +100,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) -> HitAreas {
     match app.mode.clone() {
         InputMode::Browse => {}
         InputMode::Pick(picker) => draw_picker(frame, &picker, inner, &mut hits),
-        InputMode::Number(edit) => draw_number(frame, &edit, inner),
+        InputMode::Edit(edit) => draw_edit(frame, app, &edit, inner),
         InputMode::Confirm(confirm) => draw_confirm(frame, app, &confirm, inner, &mut hits),
     }
     return hits;
@@ -133,7 +136,7 @@ fn draw_buttons(frame: &mut Frame, app: &App, area: Rect, hits: &mut HitAreas) {
 }
 
 fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut HitAreas) {
-    let lines = app.lines();
+    let lines = app.lines().to_vec();
     let height = area.height as usize;
     let selected_line = lines
         .iter()
@@ -149,7 +152,7 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut HitAreas) 
     let width = area.width as usize;
     for (row, line) in lines.iter().skip(app.scroll).take(height).enumerate() {
         let rect = Rect::new(area.x, area.y + row as u16, area.width, 1);
-        match *line {
+        match line {
             ListLine::Heading(name) => {
                 let style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
                 frame.render_widget(Paragraph::new(format!(" {name}")).style(style), rect);
@@ -158,22 +161,18 @@ fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, hits: &mut HitAreas) 
                 frame.render_widget(Paragraph::new("   None set up yet.").style(grey()), rect);
             }
             ListLine::Row(index) => {
-                let ListItem::Setting(setting) = app.items()[index] else {
-                    continue;
-                };
-                let label = format!("   {:<w$}", app.label_text(setting), w = LABEL_WIDTH);
-                let value = truncate(
-                    &app.value_text(setting),
-                    width.saturating_sub(label.len() + 1),
-                );
-                let style = if app.selected == index {
+                let item = &app.items()[*index];
+                let name = truncate(&app.label_text(item), LABEL_WIDTH);
+                let label = format!("   {name:<LABEL_WIDTH$}");
+                let value = truncate(&app.value_text(item), width.saturating_sub(label.len() + 1));
+                let style = if app.selected == *index {
                     selected_style()
                 } else {
                     Style::new()
                 };
                 let text = Text::from(vec![Span::raw(label), Span::raw(value)]);
                 frame.render_widget(Paragraph::new(text).style(style), rect);
-                hits.push((rect, HitTarget::Item(index)));
+                hits.push((rect, HitTarget::Item(*index)));
             }
         }
     }
@@ -189,7 +188,7 @@ fn draw_picker(frame: &mut Frame, picker: &Picker, inner: Rect, hits: &mut HitAr
     let width = ((longest + 6) as u16).clamp(34, inner.width);
     let height = (picker.choices.len() as u16 + 2).min(inner.height.min(14));
     let area = centered(inner, width, height);
-    let title = format!(" {} ", picker.setting.label());
+    let title = format!(" {} ", picker.key);
     let block = Block::bordered()
         .border_style(Style::new().fg(Color::Cyan))
         .title(title);
@@ -218,20 +217,19 @@ fn draw_picker(frame: &mut Frame, picker: &Picker, inner: Rect, hits: &mut HitAr
     }
 }
 
-fn draw_number(frame: &mut Frame, edit: &NumberEdit, inner: Rect) {
+fn draw_edit(frame: &mut Frame, app: &App, edit: &TextEdit, inner: Rect) {
     let area = centered(inner, 44, 5);
     let block = Block::bordered()
         .border_style(Style::new().fg(Color::Cyan))
-        .title(format!(" {} ", edit.setting.label()));
+        .title(format!(" {} ", edit.key));
     let body = block.inner(area);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
-    let limits = edit
-        .setting
-        .number_range()
-        .map(|(low, high)| format!("From {low} to {high}."));
+    let limits = app
+        .number_range(&edit.key)
+        .map(|(low, high)| format!("From {} to {}.", low as f32, high as f32));
     let lines = vec![
-        Text::from(format!(" SettingValue: {}_", edit.text)),
+        Text::from(format!(" Value: {}_", edit.text)),
         Text::styled(format!(" {}", limits.unwrap_or_default()), grey()),
     ];
     frame.render_widget(Paragraph::new(lines), body);
@@ -310,7 +308,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
-    use crate::app::{Setting, tests::app_with};
+    use crate::app::tests::{app_with, setting};
 
     fn render(app: &mut App, width: u16, height: u16) -> (String, HitAreas) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -352,8 +350,9 @@ mod tests {
             "[R] Start OctaMEDIC",
             "[O] Open settings folder",
             "/home/me/octamedic",
-            "Graphics",
-            "Software works on any computer",
+            "[input]",
+            "output.preview_gain",
+            "PAL is 50 Hz",
             "S save",
             "Q quit",
         ] {
@@ -369,7 +368,7 @@ mod tests {
         press_end(&mut app);
         let (text, hits) = render(&mut app, 80, 24);
         assert!(text.contains("filter2"), "{text}");
-        assert!(!text.contains("Video standard"), "{text}");
+        assert!(!text.contains("video"), "{text}");
         let last = app.items().len() - 1;
         assert!(
             hits.iter()
@@ -390,28 +389,29 @@ mod tests {
         assert!(text.contains("OctaMEDIC wasn't found in this folder"));
     }
 
-    fn item_of(app: &App, setting: Setting) -> usize {
-        let item = ListItem::Setting(setting);
-        return app.items().iter().position(|&other| other == item).unwrap();
+    fn item_of(app: &App, key: &str) -> usize {
+        let item = setting(key);
+        return app.items().iter().position(|other| *other == item).unwrap();
     }
 
     #[test]
     fn the_popups_fit_80_by_24() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        app.selected = item_of(&app, Setting::OutputDevice);
+        app.selected = item_of(&app, "output.device");
         app.activate();
         let (text, hits) = render(&mut app, 80, 24);
         assert!(text.contains("Speakers"), "{text}");
         assert!(hits.iter().any(|(_, t)| matches!(t, HitTarget::Choice(_))));
 
         let (mut app, _) = app_with(Config::default(), None, true);
-        app.selected = item_of(&app, Setting::PreviewGain);
+        app.selected = item_of(&app, "output.preview_gain");
         app.activate();
         let (text, _) = render(&mut app, 80, 24);
         assert!(text.contains("From -40 to 0."), "{text}");
 
         let (mut app, _) = app_with(Config::default(), None, true);
-        app.config.output.mono = true;
+        app.document
+            .set("output.mono", Some(toml::Value::Boolean(true)));
         app.request_quit();
         let (text, hits) = render(&mut app, 80, 24);
         assert!(

@@ -1,6 +1,8 @@
 mod app;
+mod document;
 mod environment;
 mod launch;
+mod pickers;
 mod store;
 mod system;
 mod ui;

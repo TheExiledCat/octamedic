@@ -8,10 +8,11 @@ changes.
 ## The easiest way to change settings
 
 The zip has a second program, `octamedic-configurer` (`octamedic-configurer.exe` on Windows). Open
-it and it shows the settings in a terminal window: the graphics backend, the video standard, the
-fullscreen, the sound devices, MIDI ports, the screen filters and the profiler (under Diagnostics).
+it and it lists every setting in `config.toml` by the name it has in the file (`graphics`,
+`output.preview_gain`, `midi.offset_ms`), grouped by section, followed by the screen filters.
 Move with the arrow keys or the mouse, press Enter to change something and `S` to save. Each setting
-has a line of explanation under the list.
+has a line of explanation under the list. A key it doesn't know, like one a newer OctaMEDIC added,
+is listed too and can be changed as a plain on/off, number or text.
 You can also open the settings folder from it, and start OctaMEDIC when you're done.
 
 Some things to know:
@@ -23,6 +24,7 @@ Some things to know:
   start button is greyed out, and everything else still works.
 - If `config.toml` is broken, it says so and offers to start from the defaults. The old file is
   kept as `config.toml.bak`.
+- Saving only changes the settings you changed: everything else in the file stays as it was.
 - It doesn't change the keyboard shortcuts yet, and it can't reorder the screen filters or change
   their values, only turn them on and off. Edit the file for those.
 

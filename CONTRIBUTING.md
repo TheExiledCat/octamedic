@@ -63,16 +63,21 @@ Branch off `main` and say in the PR what changed and why.
 
 ## Adding a setting
 
-A new setting in `config.toml` needs more than the field in `octamedic_config`:
-
-- **The configurer:** add it to `octamedic_configurer` (the `Setting` enum and `SETTINGS` in
-  `src/app.rs`, with its section, label and help text), so people who can't open the app can still
-  change it. Add a top level key to `TOP_KEYS` in `src/store.rs` too (and a key inside `[input]`,
-  `[output]` or `[midi]` to `SECTION_KEYS`). Anything not listed there is treated as somebody's
-  own and copied from the old file, so saving would bring back the value you just changed. Check
-  that saving keeps it, and that the file's other keys still survive.
+- **The field:** add it to `Config` (or one of its sections) in `octamedic_config`, with a
+  `#[serde(default)]` so older files still load. That's all the configurer needs to list it: it
+  walks `Config` as it serializes, so the new key gets a row, labelled with its key as in the file
+  (`section.key`), and saving only touches the keys that were changed.
+- **Its description:** add an arm for its key to `describe_setting` in
+  `octamedic_config/src/settings.rs`: one line of plain language, and how it's edited when a box
+  for its type won't do (a list of choices, a number range). Without an arm the row says "No
+  description yet." and still works. The test in `octamedic_configurer/src/document.rs` that lists
+  every key of a fully set `Config` fails when a key has no arm, so set the new field there too.
 - **Its limits:** a value with a range (a gain, an offset) gets its constants in `octamedic_config`,
   so the app and the configurer share one definition.
+- **If `Config` leaves it out of the file** while it's unset (an `Option` that's `None`, or a
+  `skip_serializing_if`), the configurer can't see it in the serialized config. Add it to
+  `unset_settings` in the same file, in the order `Config` declares it, with what it is when unset.
+  That test fails if it's missing.
 - **The docs:** [docs/CONFIG.md](docs/CONFIG.md), and [docs/SUPPORT.md](docs/SUPPORT.md) if it helps
   someone whose app won't start.
 

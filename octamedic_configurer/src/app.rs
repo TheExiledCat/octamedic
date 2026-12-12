@@ -3,25 +3,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use octamedic_config::{
-    Config, GraphicsBackend, INPUT_GAIN_RANGE, LoadedConfig, MAX_OFFSET_MS, PREVIEW_GAIN_RANGE,
-    SavedMidiPort,
-};
-use octamedic_core::{
-    amiga::clock::VideoStandard,
-    devices::AudioDevice,
-    import::sample::SampleChannel,
-    midi::{MidiDevice, find_device},
-};
+use octamedic_config::{LoadedConfig, SettingEditor, describe_setting};
 use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::Rect,
 };
+use toml::Value;
 
-use crate::{environment::Environment, launch::AppLocation, store};
+use crate::{
+    document::Document,
+    environment::Environment,
+    launch::AppLocation,
+    pickers::{
+        SettingChoice, audio_label, choice, device_choices, port_choices, port_label, saved_port,
+    },
+    store,
+};
 
-pub const DEFAULT_DEVICE_LABEL: &str = "System default";
-pub const NO_PORT_LABEL: &str = "None";
+const GENERAL_HEADING: &str = "General";
+const FILTERS_HEADING: &str = "[[filters]]";
+const FILTER_HELP: &str =
+    "Space or Enter turns this screen filter on or off. Filters run in the order shown.";
+const LOCKED_TEXT: &str = "(edit the file)";
 
 /// Things done outside the program, so tests can fake them.
 pub trait Launcher {
@@ -29,149 +32,38 @@ pub trait Launcher {
     fn open_folder(&mut self, folder: &Path) -> io::Result<()>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting {
-    Graphics,
-    Fullscreen,
-    Video,
-    OutputDevice,
-    Mono,
-    PreviewGain,
-    InputDevice,
-    InputChannel,
-    Hear,
-    InputGain,
-    MidiInput,
-    MidiOutput,
-    MidiOffset,
-    Profiler,
-    Filter(usize),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListItem {
     Start,
     OpenFolder,
-    Setting(Setting),
+    /// A setting by its key, like `output.mono`.
+    Setting(String),
+    /// A screen filter by its place in the list.
+    Filter(usize),
 }
 
-const SETTINGS: [Setting; 14] = [
-    Setting::Graphics,
-    Setting::Fullscreen,
-    Setting::Video,
-    Setting::OutputDevice,
-    Setting::Mono,
-    Setting::PreviewGain,
-    Setting::InputDevice,
-    Setting::InputChannel,
-    Setting::Hear,
-    Setting::InputGain,
-    Setting::MidiInput,
-    Setting::MidiOutput,
-    Setting::MidiOffset,
-    Setting::Profiler,
-];
-
-impl Setting {
-    pub fn section(self) -> &'static str {
-        return match self {
-            Self::Graphics | Self::Fullscreen => "Graphics",
-            Self::Video => "Video",
-            Self::OutputDevice | Self::Mono | Self::PreviewGain => "Audio output",
-            Self::InputDevice | Self::InputChannel | Self::Hear | Self::InputGain => "Audio input",
-            Self::MidiInput | Self::MidiOutput | Self::MidiOffset => "MIDI",
-            Self::Profiler => "Diagnostics",
-            Self::Filter(_) => "Screen filters",
-        };
-    }
-
-    pub fn label(self) -> &'static str {
-        return match self {
-            Self::Graphics => "Graphics",
-            Self::Fullscreen => "Fullscreen",
-            Self::Video => "Video standard",
-            Self::OutputDevice => "Output device",
-            Self::Mono => "Mix to mono",
-            Self::PreviewGain => "Preview gain (dB)",
-            Self::InputDevice => "Input device",
-            Self::InputChannel => "Input channel",
-            Self::Hear => "Hear while sampling",
-            Self::InputGain => "Input gain (dB)",
-            Self::MidiInput => "MIDI input",
-            Self::MidiOutput => "MIDI output",
-            Self::MidiOffset => "MIDI offset (ms)",
-            Self::Profiler => "Record performance",
-            Self::Filter(_) => "",
-        };
-    }
-
-    pub fn help(self) -> &'static str {
-        return match self {
-            Self::Graphics => {
-                "Software works on any computer. Use it if OctaMEDIC won't open. Auto picks for you."
-            }
-            Self::Fullscreen => {
-                "Starts OctaMEDIC filling the screen, switching the monitor to a low resolution if it can. Alt+Enter turns it on and off while it runs."
-            }
-            Self::Video => "PAL is 50 Hz and NTSC is 60 Hz. It sets the speed songs play at.",
-            Self::OutputDevice => "The speakers or sound card OctaMEDIC plays through.",
-            Self::Mono => "Plays the left and right sides mixed together, like a mono speaker.",
-            Self::PreviewGain => {
-                "How loud sample previews are. 0 is the loudest, lower is quieter."
-            }
-            Self::InputDevice => "The microphone or line-in you sample from.",
-            Self::InputChannel => "Which side of the input to record: left, right or both mixed.",
-            Self::Hear => "Plays the input through the speakers while you sample.",
-            Self::InputGain => "Makes the input louder (above 0) or quieter (below 0).",
-            Self::MidiInput => "The keyboard or controller you play notes with.",
-            Self::MidiOutput => "The synth or device that OctaMEDIC sends notes to.",
-            Self::MidiOffset => {
-                "Delays the MIDI after the sound, or sends it earlier when negative."
-            }
-            Self::Profiler => {
-                "Records how smoothly OctaMEDIC runs and saves it to profile.txt when you quit. It uses almost no CPU time. Turn it off if you don't need it."
-            }
-            Self::Filter(_) => "Space or Enter turns this screen filter on or off.",
-        };
-    }
-
-    pub fn number_range(self) -> Option<(f32, f32)> {
-        let [low, high] = match self {
-            Self::PreviewGain => PREVIEW_GAIN_RANGE,
-            Self::InputGain => INPUT_GAIN_RANGE,
-            Self::MidiOffset => [-(MAX_OFFSET_MS as f32), MAX_OFFSET_MS as f32],
-            _ => return None,
-        };
-        return Some((low, high));
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum SettingValue {
-    Backend(GraphicsBackend),
-    Video(VideoStandard),
-    Channel(SampleChannel),
-    Device(Option<String>),
-    Port(Option<SavedMidiPort>),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SettingChoice {
-    pub label: String,
-    pub value: SettingValue,
+/// How a setting is changed, from its kind in `octamedic_config` or else from its value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    Toggle,
+    Number,
+    Text,
+    Pick,
+    Locked,
 }
 
 #[derive(Clone, Debug)]
 pub struct Picker {
-    pub setting: Setting,
+    pub key: String,
     pub choices: Vec<SettingChoice>,
     pub cursor: usize,
 }
 
 #[derive(Clone, Debug)]
-pub struct NumberEdit {
-    pub setting: Setting,
+pub struct TextEdit {
+    pub key: String,
     pub text: String,
+    pub number: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,7 +100,7 @@ pub struct ConfirmDialog {
 pub enum InputMode {
     Browse,
     Pick(Picker),
-    Number(NumberEdit),
+    Edit(TextEdit),
     Confirm(ConfirmDialog),
 }
 
@@ -233,21 +125,23 @@ pub enum HitTarget {
 
 pub type HitAreas = Vec<(Rect, HitTarget)>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListLine {
-    Heading(&'static str),
+    Heading(String),
     Row(usize),
     NoFilters,
 }
 
 pub struct App {
-    pub config: Config,
-    saved: Config,
+    pub document: Document,
+    saved: Document,
     path: Option<PathBuf>,
     pub load_error: Option<String>,
     pub environment: Environment,
     pub app: Option<AppLocation>,
     launcher: Box<dyn Launcher>,
+    items: Vec<ListItem>,
+    lines: Vec<ListLine>,
     pub selected: usize,
     pub scroll: usize,
     pub mode: InputMode,
@@ -279,9 +173,16 @@ impl App {
             }),
             None => InputMode::Browse,
         };
+        let file = loaded.path.as_deref().and_then(store::read_table);
+        let document = Document::new(&loaded.config, file.as_ref());
+        let mut items = vec![ListItem::Start, ListItem::OpenFolder];
+        items.extend(document.keys().into_iter().map(ListItem::Setting));
+        items.extend((0..document.filter_count()).map(ListItem::Filter));
         return Self {
-            saved: loaded.config.clone(),
-            config: loaded.config,
+            lines: list_lines(&items),
+            items,
+            saved: document.clone(),
+            document,
             path: loaded.path,
             load_error: loaded.error,
             environment,
@@ -301,7 +202,7 @@ impl App {
     }
 
     pub fn dirty(&self) -> bool {
-        return self.config != self.saved;
+        return self.document != self.saved;
     }
 
     pub fn folder(&self) -> Option<PathBuf> {
@@ -315,36 +216,16 @@ impl App {
         return self.app.is_some();
     }
 
-    pub fn items(&self) -> Vec<ListItem> {
-        let mut items = vec![ListItem::Start, ListItem::OpenFolder];
-        items.extend(SETTINGS.map(ListItem::Setting));
-        items.extend((0..self.config.filters.len()).map(|i| ListItem::Setting(Setting::Filter(i))));
-        return items;
+    pub fn items(&self) -> &[ListItem] {
+        return &self.items;
     }
 
     pub fn selected_item(&self) -> ListItem {
-        let items = self.items();
-        return items[self.selected.min(items.len() - 1)];
+        return self.items[self.selected.min(self.items.len() - 1)].clone();
     }
 
-    pub fn lines(&self) -> Vec<ListLine> {
-        let mut lines = Vec::new();
-        let mut section = "";
-        for (index, item) in self.items().into_iter().enumerate() {
-            let ListItem::Setting(setting) = item else {
-                continue;
-            };
-            if setting.section() != section {
-                section = setting.section();
-                lines.push(ListLine::Heading(section));
-            }
-            lines.push(ListLine::Row(index));
-        }
-        if self.config.filters.is_empty() {
-            lines.push(ListLine::Heading("Screen filters"));
-            lines.push(ListLine::NoFilters);
-        }
-        return lines;
+    pub fn lines(&self) -> &[ListLine] {
+        return &self.lines;
     }
 
     pub fn help(&self) -> String {
@@ -356,62 +237,50 @@ impl App {
             ListItem::OpenFolder => {
                 "Shows the folder with config.toml and your other OctaMEDIC settings.".to_owned()
             }
-            ListItem::Setting(Setting::Filter(i)) => {
-                format!(
-                    "{} Filters run in the order shown.",
-                    Setting::Filter(i).help()
-                )
-            }
-            ListItem::Setting(setting) => setting.help().to_owned(),
+            ListItem::Filter(_) => FILTER_HELP.to_owned(),
+            ListItem::Setting(key) => describe_setting(&key).text.to_owned(),
         };
     }
 
-    pub fn value_text(&self, setting: Setting) -> String {
-        return match setting {
-            Setting::Graphics => backend_label(self.config.graphics).to_owned(),
-            Setting::Video => match self.config.video {
-                VideoStandard::Pal => "PAL".to_owned(),
-                VideoStandard::Ntsc => "NTSC".to_owned(),
-            },
-            Setting::OutputDevice => audio_label(
-                &self.environment.outputs,
-                self.config.output.device.as_deref(),
-            ),
-            Setting::InputDevice => audio_label(
-                &self.environment.inputs,
-                self.config.input.device.as_deref(),
-            ),
-            Setting::Mono => on_off(self.config.output.mono),
-            Setting::Hear => on_off(self.config.input.hear),
-            Setting::Fullscreen => on_off(self.config.fullscreen),
-            Setting::Profiler => on_off(self.config.profiler),
-            Setting::InputChannel => channel_label(self.config.input.channel).to_owned(),
-            Setting::PreviewGain => self.config.output.preview_gain.to_string(),
-            Setting::InputGain => self.config.input.gain.to_string(),
-            Setting::MidiOffset => self.config.midi.offset_ms.to_string(),
-            Setting::MidiInput => port_label(
-                &self.environment.midi_inputs,
-                self.config.midi.input.as_ref(),
-            ),
-            Setting::MidiOutput => port_label(
-                &self.environment.midi_outputs,
-                self.config.midi.output.as_ref(),
-            ),
-            Setting::Filter(i) => match self.config.filters.get(i) {
-                Some(filter) => on_off(filter.enabled),
+    pub fn label_text(&self, item: &ListItem) -> String {
+        return match item {
+            ListItem::Setting(key) => key.clone(),
+            ListItem::Filter(index) => match self.document.filter(*index) {
+                Some((kind, _)) => kind.to_owned(),
                 None => String::new(),
             },
+            _ => String::new(),
         };
     }
 
-    pub fn label_text(&self, setting: Setting) -> String {
-        return match setting {
-            Setting::Filter(i) => self
-                .config
-                .filters
-                .get(i)
-                .map_or(String::new(), |f| f.kind.clone()),
-            other => other.label().to_owned(),
+    pub fn value_text(&self, item: &ListItem) -> String {
+        return match item {
+            ListItem::Setting(key) => self.setting_text(key),
+            ListItem::Filter(index) => match self.document.filter(*index) {
+                Some((_, enabled)) => on_off(enabled),
+                None => String::new(),
+            },
+            _ => String::new(),
+        };
+    }
+
+    fn setting_text(&self, key: &str) -> String {
+        let value = self.document.get(key);
+        let env = &self.environment;
+        return match describe_setting(key).editor {
+            Some(SettingEditor::AudioOutput) => {
+                audio_label(&env.outputs, value.and_then(Value::as_str))
+            }
+            Some(SettingEditor::AudioInput) => {
+                audio_label(&env.inputs, value.and_then(Value::as_str))
+            }
+            Some(SettingEditor::MidiOutput) => {
+                port_label(&env.midi_outputs, saved_port(value).as_ref())
+            }
+            Some(SettingEditor::MidiInput) => {
+                port_label(&env.midi_inputs, saved_port(value).as_ref())
+            }
+            _ => plain_text(value),
         };
     }
 
@@ -428,137 +297,93 @@ impl App {
         });
     }
 
-    fn current(&self, setting: Setting) -> Option<SettingValue> {
-        return Some(match setting {
-            Setting::Graphics => SettingValue::Backend(self.config.graphics),
-            Setting::Video => SettingValue::Video(self.config.video),
-            Setting::InputChannel => SettingValue::Channel(self.config.input.channel),
-            Setting::OutputDevice => SettingValue::Device(self.config.output.device.clone()),
-            Setting::InputDevice => SettingValue::Device(self.config.input.device.clone()),
-            Setting::MidiInput => SettingValue::Port(self.config.midi.input.clone()),
-            Setting::MidiOutput => SettingValue::Port(self.config.midi.output.clone()),
-            _ => return None,
-        });
+    pub fn number_range(&self, key: &str) -> Option<(f64, f64)> {
+        return match describe_setting(key).editor {
+            Some(SettingEditor::Range { low, high }) => Some((low.into(), high.into())),
+            _ => None,
+        };
     }
 
-    pub fn choices(&self, setting: Setting) -> Vec<SettingChoice> {
+    fn edit_for(&self, key: &str) -> Edit {
+        return match (describe_setting(key).editor, self.document.get(key)) {
+            (Some(SettingEditor::Range { .. }), _) => Edit::Number,
+            (Some(_), _) => Edit::Pick,
+            (None, Some(Value::Boolean(_))) => Edit::Toggle,
+            (None, Some(Value::Integer(_) | Value::Float(_))) => Edit::Number,
+            (None, Some(Value::String(_))) => Edit::Text,
+            (None, _) => Edit::Locked,
+        };
+    }
+
+    pub fn choices(&self, key: &str) -> Vec<SettingChoice> {
         let env = &self.environment;
-        let mut choices = match setting {
-            Setting::Graphics => {
-                let mut backends = env.backends.clone();
-                // a backend from another computer's file stays listed, so it isn't lost by looking
-                if !backends.contains(&self.config.graphics) {
-                    backends.push(self.config.graphics);
-                }
-                backends
-                    .into_iter()
-                    .map(|backend| SettingChoice {
-                        label: backend_label(backend).to_owned(),
-                        value: SettingValue::Backend(backend),
-                    })
-                    .collect()
+        let current = self.document.get(key).cloned();
+        let name = current.as_ref().and_then(Value::as_str);
+        let mut choices = match describe_setting(key).editor {
+            Some(SettingEditor::Choices(names)) => names
+                .into_iter()
+                .map(|name| choice(&name, Some(Value::String(name.clone()))))
+                .collect(),
+            Some(SettingEditor::AudioOutput) => device_choices(&env.outputs, name),
+            Some(SettingEditor::AudioInput) => device_choices(&env.inputs, name),
+            Some(SettingEditor::MidiOutput) => {
+                port_choices(&env.midi_outputs, saved_port(current.as_ref()).as_ref())
             }
-            Setting::Video => vec![
-                choice("PAL", SettingValue::Video(VideoStandard::Pal)),
-                choice("NTSC", SettingValue::Video(VideoStandard::Ntsc)),
-            ],
-            Setting::InputChannel => [
-                SampleChannel::Mixed,
-                SampleChannel::Left,
-                SampleChannel::Right,
-            ]
-            .into_iter()
-            .map(|channel| choice(channel_label(channel), SettingValue::Channel(channel)))
-            .collect(),
-            Setting::OutputDevice => {
-                device_choices(&env.outputs, self.config.output.device.as_deref())
-            }
-            Setting::InputDevice => {
-                device_choices(&env.inputs, self.config.input.device.as_deref())
-            }
-            Setting::MidiInput => port_choices(&env.midi_inputs, self.config.midi.input.as_ref()),
-            Setting::MidiOutput => {
-                port_choices(&env.midi_outputs, self.config.midi.output.as_ref())
+            Some(SettingEditor::MidiInput) => {
+                port_choices(&env.midi_inputs, saved_port(current.as_ref()).as_ref())
             }
             _ => Vec::new(),
         };
-        if let Some(current) = self.current(setting) {
-            if !choices.iter().any(|c| c.value == current) {
-                choices.push(choice("(current setting)", current));
-            }
+        // a value from another computer's file stays listed, so it isn't lost by looking
+        if current.is_some() && !choices.iter().any(|c| c.value == current) {
+            choices.push(choice("(current setting)", current));
         }
         return choices;
     }
 
-    fn apply(&mut self, setting: Setting, value: SettingValue) {
-        match (setting, value) {
-            (Setting::Graphics, SettingValue::Backend(backend)) => self.config.graphics = backend,
-            (Setting::Video, SettingValue::Video(video)) => self.config.video = video,
-            (Setting::InputChannel, SettingValue::Channel(channel)) => {
-                self.config.input.channel = channel
-            }
-            (Setting::OutputDevice, SettingValue::Device(device)) => {
-                self.config.output.device = device
-            }
-            (Setting::InputDevice, SettingValue::Device(device)) => {
-                self.config.input.device = device
-            }
-            (Setting::MidiInput, SettingValue::Port(port)) => self.config.midi.input = port,
-            (Setting::MidiOutput, SettingValue::Port(port)) => self.config.midi.output = port,
-            _ => {}
-        }
+    fn position_of_current(&self, key: &str, choices: &[SettingChoice]) -> usize {
+        let current = self.document.get(key);
+        return choices
+            .iter()
+            .position(|c| c.value.as_ref() == current)
+            .unwrap_or(0);
     }
 
-    fn number(&self, setting: Setting) -> f32 {
-        return match setting {
-            Setting::PreviewGain => self.config.output.preview_gain,
-            Setting::InputGain => self.config.input.gain,
-            Setting::MidiOffset => self.config.midi.offset_ms as f32,
+    fn number(&self, key: &str) -> f64 {
+        return match self.document.get(key) {
+            Some(Value::Integer(number)) => *number as f64,
+            Some(Value::Float(number)) => *number,
             _ => 0.0,
         };
     }
 
-    pub fn set_number(&mut self, setting: Setting, value: f32) {
-        let Some((low, high)) = setting.number_range() else {
-            return;
+    pub fn set_number(&mut self, key: &str, value: f64) {
+        let value = match self.number_range(key) {
+            Some((_, high)) if value.is_nan() => high,
+            Some((low, high)) => value.clamp(low, high),
+            None => value,
         };
-        let value = if value.is_nan() {
-            high
-        } else {
-            value.clamp(low, high)
+        let new = match self.document.get(key) {
+            Some(Value::Integer(_)) => Value::Integer(value.round() as i64),
+            // an f32 setting is written as the f64 of it, so the same number isn't a change
+            Some(Value::Float(old)) if *old as f32 == value as f32 => return,
+            Some(Value::Float(_)) => Value::Float(value),
+            _ => return,
         };
-        match setting {
-            Setting::PreviewGain => self.config.output.preview_gain = value,
-            Setting::InputGain => self.config.input.gain = value,
-            Setting::MidiOffset => self.config.midi.offset_ms = value.round() as i32,
-            _ => {}
-        }
+        self.document.set(key, Some(new));
     }
 
-    fn toggle(&mut self, setting: Setting) {
-        match setting {
-            Setting::Mono => self.config.output.mono = !self.config.output.mono,
-            Setting::Hear => self.config.input.hear = !self.config.input.hear,
-            Setting::Fullscreen => self.config.fullscreen = !self.config.fullscreen,
-            Setting::Profiler => self.config.profiler = !self.config.profiler,
-            Setting::Filter(i) => {
-                if let Some(filter) = self.config.filters.get_mut(i) {
-                    filter.enabled = !filter.enabled;
+    fn toggle(&mut self, item: &ListItem) {
+        match item {
+            ListItem::Setting(key) => {
+                if let Some(Value::Boolean(on)) = self.document.get(key) {
+                    let flipped = Value::Boolean(!on);
+                    self.document.set(key, Some(flipped));
                 }
             }
+            ListItem::Filter(index) => self.document.toggle_filter(*index),
             _ => {}
         }
-    }
-
-    fn is_toggle(setting: Setting) -> bool {
-        return matches!(
-            setting,
-            Setting::Mono
-                | Setting::Hear
-                | Setting::Fullscreen
-                | Setting::Profiler
-                | Setting::Filter(_)
-        );
     }
 
     pub fn save(&mut self) -> bool {
@@ -566,9 +391,9 @@ impl App {
             self.say("There's no settings folder to save to.", StatusTone::Bad);
             return false;
         };
-        match store::save_config(&self.config, &path) {
+        match store::save_changes(&path, &self.saved, &self.document) {
             Ok(()) => {
-                self.saved = self.config.clone();
+                self.saved = self.document.clone();
                 self.say(
                     format!(
                         "Saved to {}. The changes apply the next time OctaMEDIC starts.",
@@ -654,13 +479,13 @@ impl App {
         match self.mode.clone() {
             InputMode::Browse => self.browse_key(key),
             InputMode::Pick(picker) => self.pick_key(key, picker),
-            InputMode::Number(edit) => self.number_key(key, edit),
+            InputMode::Edit(edit) => self.edit_key(key, edit),
             InputMode::Confirm(confirm) => self.confirm_key(key, confirm),
         }
     }
 
     fn browse_key(&mut self, key: KeyEvent) {
-        let count = self.items().len();
+        let count = self.items.len();
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if key.code == KeyCode::Char('c') {
                 self.request_quit();
@@ -690,49 +515,52 @@ impl App {
     }
 
     pub fn activate(&mut self) {
-        match self.selected_item() {
-            ListItem::Start => self.request_start(),
-            ListItem::OpenFolder => self.open_folder(),
-            ListItem::Setting(setting) if Self::is_toggle(setting) => self.toggle(setting),
-            ListItem::Setting(setting) if setting.number_range().is_some() => {
-                self.mode = InputMode::Number(NumberEdit {
-                    setting,
-                    text: self.value_text(setting),
-                });
+        let item = self.selected_item();
+        let key = match &item {
+            ListItem::Start => return self.request_start(),
+            ListItem::OpenFolder => return self.open_folder(),
+            ListItem::Filter(_) => return self.toggle(&item),
+            ListItem::Setting(key) => key.clone(),
+        };
+        let edit = self.edit_for(&key);
+        match edit {
+            Edit::Toggle => self.toggle(&item),
+            Edit::Number | Edit::Text => {
+                let number = edit == Edit::Number;
+                let text = plain_text(self.document.get(&key));
+                self.mode = InputMode::Edit(TextEdit { key, text, number });
             }
-            ListItem::Setting(setting) => {
-                let choices = self.choices(setting);
-                let current = self.current(setting);
-                let cursor = choices
-                    .iter()
-                    .position(|c| Some(&c.value) == current.as_ref())
-                    .unwrap_or(0);
+            Edit::Pick => {
+                let choices = self.choices(&key);
+                let cursor = self.position_of_current(&key, &choices);
                 self.mode = InputMode::Pick(Picker {
-                    setting,
+                    key,
                     choices,
                     cursor,
                 });
             }
+            Edit::Locked => self.say(
+                "This one can only be changed in config.toml.",
+                StatusTone::Bad,
+            ),
         }
     }
 
     fn step(&mut self, direction: i32) {
-        let ListItem::Setting(setting) = self.selected_item() else {
-            return;
+        let item = self.selected_item();
+        let ListItem::Setting(key) = &item else {
+            return self.toggle(&item);
         };
-        if Self::is_toggle(setting) {
-            self.toggle(setting);
-        } else if setting.number_range().is_some() {
-            self.set_number(setting, self.number(setting) + direction as f32);
-        } else {
-            let choices = self.choices(setting);
-            let current = self.current(setting);
-            let at = choices
-                .iter()
-                .position(|c| Some(&c.value) == current.as_ref())
-                .unwrap_or(0);
-            let next = (at as i32 + direction).rem_euclid(choices.len() as i32) as usize;
-            self.apply(setting, choices[next].value.clone());
+        match self.edit_for(key) {
+            Edit::Toggle => self.toggle(&item),
+            Edit::Number => self.set_number(key, self.number(key) + direction as f64),
+            Edit::Pick => {
+                let choices = self.choices(key);
+                let at = self.position_of_current(key, &choices);
+                let next = (at as i32 + direction).rem_euclid(choices.len() as i32) as usize;
+                self.document.set(key, choices[next].value.clone());
+            }
+            Edit::Text | Edit::Locked => {}
         }
     }
 
@@ -757,35 +585,31 @@ impl App {
 
     fn choose(&mut self, picker: &Picker, index: usize) {
         if let Some(choice) = picker.choices.get(index) {
-            self.apply(picker.setting, choice.value.clone());
+            self.document.set(&picker.key, choice.value.clone());
         }
         self.mode = InputMode::Browse;
     }
 
-    fn number_key(&mut self, key: KeyEvent, mut edit: NumberEdit) {
+    fn edit_key(&mut self, key: KeyEvent, mut edit: TextEdit) {
+        let typed = !key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Char(c) if c.is_ascii_digit() || c == '-' || c == '.' => edit.text.push(c),
+            KeyCode::Char(c)
+                if typed && (!edit.number || c.is_ascii_digit() || "-.".contains(c)) =>
+            {
+                edit.text.push(c)
+            }
             KeyCode::Backspace => {
                 edit.text.pop();
             }
-            KeyCode::Up | KeyCode::Down => {
+            KeyCode::Up | KeyCode::Down if edit.number => {
                 let direction = if key.code == KeyCode::Up { 1.0 } else { -1.0 };
-                let now = edit
-                    .text
-                    .parse::<f32>()
-                    .unwrap_or(self.number(edit.setting));
-                self.set_number(edit.setting, now + direction);
-                edit.text = self.value_text(edit.setting);
+                let now = edit.text.parse::<f64>().unwrap_or(self.number(&edit.key));
+                self.set_number(&edit.key, now + direction);
+                edit.text = plain_text(self.document.get(&edit.key));
             }
             KeyCode::Enter => {
-                match edit.text.trim().parse::<f32>() {
-                    Ok(value) if value.is_finite() => {
-                        self.set_number(edit.setting, value);
-                        self.mode = InputMode::Browse;
-                    }
-                    _ => self.say("Type a number, like 0 or -6.", StatusTone::Bad),
-                }
-                if matches!(self.mode, InputMode::Browse) {
+                if self.finish_edit(&edit) {
+                    self.mode = InputMode::Browse;
                     return;
                 }
             }
@@ -795,9 +619,26 @@ impl App {
             }
             _ => {}
         }
-        self.mode = InputMode::Number(edit);
+        self.mode = InputMode::Edit(edit);
     }
 
+    fn finish_edit(&mut self, edit: &TextEdit) -> bool {
+        if !edit.number {
+            self.document
+                .set(&edit.key, Some(Value::String(edit.text.clone())));
+            return true;
+        }
+        match edit.text.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() => {
+                self.set_number(&edit.key, value);
+                return true;
+            }
+            _ => {
+                self.say("Type a number, like 0 or -6.", StatusTone::Bad);
+                return false;
+            }
+        }
+    }
     fn confirm_key(&mut self, key: KeyEvent, mut confirm: ConfirmDialog) {
         let count = confirm.ask.buttons().len();
         match key.code {
@@ -884,7 +725,7 @@ impl App {
             (InputMode::Pick(picker), Some(HitTarget::Choice(index))) => {
                 self.choose(&picker, index)
             }
-            (InputMode::Pick(_) | InputMode::Number(_), _) => self.mode = InputMode::Browse,
+            (InputMode::Pick(_) | InputMode::Edit(_), _) => self.mode = InputMode::Browse,
             (InputMode::Confirm(confirm), Some(HitTarget::Button(index))) => {
                 self.answer(confirm.ask, index)
             }
@@ -893,105 +734,57 @@ impl App {
     }
 }
 
-fn choice(label: &str, value: SettingValue) -> SettingChoice {
-    return SettingChoice {
-        label: label.to_owned(),
-        value,
-    };
+fn list_lines(items: &[ListItem]) -> Vec<ListLine> {
+    let mut lines = Vec::new();
+    let mut heading = String::new();
+    let mut filters = false;
+    for (index, item) in items.iter().enumerate() {
+        let wanted = match item {
+            ListItem::Setting(key) => match key.split_once('.') {
+                Some((section, _)) => format!("[{section}]"),
+                None => GENERAL_HEADING.to_owned(),
+            },
+            ListItem::Filter(_) => {
+                filters = true;
+                FILTERS_HEADING.to_owned()
+            }
+            _ => continue,
+        };
+        if wanted != heading {
+            lines.push(ListLine::Heading(wanted.clone()));
+            heading = wanted;
+        }
+        lines.push(ListLine::Row(index));
+    }
+    if !filters {
+        lines.push(ListLine::Heading(FILTERS_HEADING.to_owned()));
+        lines.push(ListLine::NoFilters);
+    }
+    return lines;
 }
 
 fn on_off(on: bool) -> String {
     return if on { "[x] on" } else { "[ ] off" }.to_owned();
 }
 
-fn backend_label(backend: GraphicsBackend) -> &'static str {
-    return match backend {
-        GraphicsBackend::Auto => "Auto",
-        GraphicsBackend::Vulkan => "Vulkan",
-        GraphicsBackend::Metal => "Metal",
-        GraphicsBackend::Dx12 => "DX12",
-        GraphicsBackend::Gl => "GL",
-        GraphicsBackend::Software => "Software",
+fn plain_text(value: Option<&Value>) -> String {
+    return match value {
+        None => String::new(),
+        Some(Value::Boolean(on)) => on_off(*on),
+        Some(Value::Integer(number)) => number.to_string(),
+        // most floats are f32 settings that were widened, which shows as a long tail
+        Some(Value::Float(number)) => (*number as f32).to_string(),
+        Some(Value::String(text)) => text.clone(),
+        Some(_) => LOCKED_TEXT.to_owned(),
     };
-}
-
-fn channel_label(channel: SampleChannel) -> &'static str {
-    return match channel {
-        SampleChannel::Left => "Left",
-        SampleChannel::Right => "Right",
-        SampleChannel::Mixed => "Mixed",
-    };
-}
-
-fn audio_label(devices: &[AudioDevice], saved: Option<&str>) -> String {
-    return match saved {
-        None => DEFAULT_DEVICE_LABEL.to_owned(),
-        Some(id) => match devices.iter().find(|device| device.id == id) {
-            Some(device) => device.name.clone(),
-            None => format!("{id} (not found)"),
-        },
-    };
-}
-
-fn device_choices(devices: &[AudioDevice], current: Option<&str>) -> Vec<SettingChoice> {
-    let mut choices = vec![choice(DEFAULT_DEVICE_LABEL, SettingValue::Device(None))];
-    for device in devices {
-        choices.push(choice(
-            &device.name,
-            SettingValue::Device(Some(device.id.clone())),
-        ));
-    }
-    if let Some(id) = current {
-        if !devices.iter().any(|device| device.id == id) {
-            choices.push(choice(
-                &format!("{id} (not found)"),
-                SettingValue::Device(Some(id.to_owned())),
-            ));
-        }
-    }
-    return choices;
-}
-
-fn port_label(devices: &[MidiDevice], saved: Option<&SavedMidiPort>) -> String {
-    return match saved {
-        None => NO_PORT_LABEL.to_owned(),
-        Some(port) => match find_device(devices, &port.id, &port.name) {
-            Some(device) => device.name.clone(),
-            None => format!("{} (not found)", port.name),
-        },
-    };
-}
-
-fn port_choices(devices: &[MidiDevice], current: Option<&SavedMidiPort>) -> Vec<SettingChoice> {
-    let mut choices = vec![choice(NO_PORT_LABEL, SettingValue::Port(None))];
-    // the port that's saved keeps its id when it's picked again
-    let same = current.and_then(|port| find_device(devices, &port.id, &port.name));
-    for device in devices {
-        let value = match (same, current) {
-            (Some(found), Some(port)) if found.id == device.id => {
-                SettingValue::Port(Some(port.clone()))
-            }
-            _ => SettingValue::Port(Some(SavedMidiPort {
-                id: device.id.clone(),
-                name: device.stable_name().to_owned(),
-            })),
-        };
-        choices.push(choice(&device.name, value));
-    }
-    if let (None, Some(port)) = (same, current) {
-        choices.push(choice(
-            &format!("{} (not found)", port.name),
-            SettingValue::Port(Some(port.clone())),
-        ));
-    }
-    return choices;
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use std::{cell::RefCell, fs, rc::Rc};
 
-    use octamedic_config::FilterConfig;
+    use octamedic_config::{Config, FilterConfig, GraphicsBackend, SavedMidiPort};
+    use octamedic_core::{devices::AudioDevice, midi::MidiDevice};
     use ratatui::crossterm::event::{KeyEventKind, KeyEventState};
 
     use super::*;
@@ -1030,7 +823,6 @@ pub(crate) mod tests {
 
     pub fn environment() -> Environment {
         return Environment {
-            backends: crate::environment::backends_for("linux"),
             outputs: vec![
                 AudioDevice {
                     id: "alsa:a".into(),
@@ -1077,6 +869,27 @@ pub(crate) mod tests {
         return (app, calls);
     }
 
+    /// An app on a config file with this text, loaded the way main does.
+    fn app_on_file(name: &str, text: &str) -> (App, PathBuf) {
+        let path = folder(name).join("config.toml");
+        fs::write(&path, text).unwrap();
+        let (config, error) = Config::load_from_path(&path);
+        let loaded = LoadedConfig {
+            config,
+            path: Some(path.clone()),
+            error,
+        };
+        let calls = Rc::new(RefCell::new(Calls::default()));
+        return (
+            App::new(loaded, environment(), None, Box::new(Fake(calls))),
+            path,
+        );
+    }
+
+    pub fn setting(key: &str) -> ListItem {
+        return ListItem::Setting(key.to_owned());
+    }
+
     fn press(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent {
             code,
@@ -1090,19 +903,56 @@ pub(crate) mod tests {
         press(app, KeyCode::Char(c));
     }
 
-    fn select(app: &mut App, setting: Setting) {
-        app.selected = app
-            .items()
-            .iter()
-            .position(|i| *i == ListItem::Setting(setting))
-            .unwrap();
+    fn select(app: &mut App, key: &str) {
+        let item = setting(key);
+        app.selected = app.items().iter().position(|i| *i == item).unwrap();
+    }
+
+    fn value(app: &App, key: &str) -> Option<Value> {
+        return app.document.get(key).cloned();
+    }
+
+    fn text(app: &App, key: &str) -> String {
+        return app.value_text(&setting(key));
     }
 
     #[test]
     fn starts_on_the_first_setting() {
         let (app, _) = app_with(Config::default(), None, true);
-        assert_eq!(app.selected_item(), ListItem::Setting(Setting::Graphics));
+        assert_eq!(app.selected_item(), setting("video"));
         assert!(!app.dirty());
+    }
+
+    #[test]
+    fn every_setting_is_a_row_labelled_with_its_key() {
+        let (app, _) = app_with(Config::default(), None, true);
+        let labels: Vec<_> = app
+            .items()
+            .iter()
+            .skip(2)
+            .map(|item| app.label_text(item))
+            .collect();
+        for key in [
+            "graphics",
+            "output.preview_gain",
+            "midi.offset_ms",
+            "profiler",
+            "fullscreen",
+        ] {
+            assert!(labels.contains(&key.to_owned()), "{key} in {labels:?}");
+        }
+        let headings: Vec<_> = app
+            .lines()
+            .iter()
+            .filter_map(|line| match line {
+                ListLine::Heading(name) => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            headings,
+            ["General", "[input]", "[output]", "[midi]", "[[filters]]"]
+        );
     }
 
     #[test]
@@ -1113,32 +963,48 @@ pub(crate) mod tests {
         press(&mut app, KeyCode::Up);
         assert_eq!(app.selected_item(), ListItem::Start);
         press(&mut app, KeyCode::End);
-        assert_eq!(app.selected_item(), ListItem::Setting(Setting::Profiler));
+        assert_eq!(app.selected_item(), setting("midi.output"));
         press(&mut app, KeyCode::Down);
-        assert_eq!(app.selected_item(), ListItem::Setting(Setting::Profiler));
+        assert_eq!(app.selected_item(), setting("midi.output"));
     }
 
     #[test]
     fn picking_a_backend_from_the_list() {
         let (mut app, _) = app_with(Config::default(), None, true);
+        select(&mut app, "graphics");
         press(&mut app, KeyCode::Enter);
         let InputMode::Pick(picker) = &app.mode else {
             panic!("no list")
         };
-        let labels: Vec<_> = picker.choices.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Auto", "Vulkan", "GL", "Software"]);
-        for _ in 0..3 {
+        let labels: Vec<_> = picker.choices.iter().map(|c| c.label.clone()).collect();
+        let here = GraphicsBackend::for_os(std::env::consts::OS);
+        assert_eq!(labels, here.iter().map(|b| b.name()).collect::<Vec<_>>());
+        for _ in 1..labels.len() {
             press(&mut app, KeyCode::Down);
         }
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.config.graphics, GraphicsBackend::Software);
+        assert_eq!(value(&app, "graphics"), Some(Value::from("software")));
         assert!(matches!(app.mode, InputMode::Browse));
         assert!(app.dirty());
     }
 
     #[test]
+    fn a_backend_from_another_computers_file_stays_listed() {
+        let mut config = Config::default();
+        config.graphics = GraphicsBackend::Dx12;
+        let (app, _) = app_with(config, None, true);
+        let choices = app.choices("graphics");
+        let here = GraphicsBackend::for_os(std::env::consts::OS);
+        if !here.contains(&GraphicsBackend::Dx12) {
+            assert_eq!(choices.last().unwrap().value, Some(Value::from("dx12")));
+        }
+        assert_eq!(text(&app, "graphics"), "dx12");
+    }
+
+    #[test]
     fn escape_leaves_a_list_without_changing_anything() {
         let (mut app, _) = app_with(Config::default(), None, true);
+        select(&mut app, "graphics");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Esc);
@@ -1149,58 +1015,48 @@ pub(crate) mod tests {
     #[test]
     fn left_and_right_cycle_a_choice() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        select(&mut app, Setting::Video);
+        select(&mut app, "video");
         press(&mut app, KeyCode::Right);
-        assert_eq!(app.config.video, VideoStandard::Ntsc);
+        assert_eq!(value(&app, "video"), Some(Value::from("ntsc")));
         press(&mut app, KeyCode::Right);
-        assert_eq!(app.config.video, VideoStandard::Pal);
+        assert_eq!(value(&app, "video"), Some(Value::from("pal")));
     }
 
     #[test]
-    fn the_profiler_toggle_flips_and_marks_the_config_changed() {
+    fn the_input_channel_offers_its_three_values() {
+        let (app, _) = app_with(Config::default(), None, true);
+        let labels: Vec<_> = app
+            .choices("input.channel")
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(labels, ["mixed", "left", "right"]);
+    }
+
+    #[test]
+    fn toggles_flip_with_enter_space_and_the_arrows() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        assert_eq!(Setting::Profiler.section(), "Diagnostics");
-        assert_eq!(app.value_text(Setting::Profiler), on_off(true));
-        select(&mut app, Setting::Profiler);
+        assert_eq!(text(&app, "profiler"), on_off(true));
+        select(&mut app, "profiler");
         press(&mut app, KeyCode::Enter);
-        assert!(!app.config.profiler);
-        assert_eq!(app.value_text(Setting::Profiler), on_off(false));
+        assert_eq!(value(&app, "profiler"), Some(Value::Boolean(false)));
+        assert_eq!(text(&app, "profiler"), on_off(false));
         assert!(app.dirty());
         type_char(&mut app, ' ');
-        assert!(app.config.profiler);
-    }
-
-    #[test]
-    fn the_fullscreen_toggle_flips_and_marks_the_config_changed() {
-        let (mut app, _) = app_with(Config::default(), None, true);
-        assert_eq!(Setting::Fullscreen.section(), "Graphics");
-        assert_eq!(app.value_text(Setting::Fullscreen), on_off(false));
-        select(&mut app, Setting::Fullscreen);
-        press(&mut app, KeyCode::Enter);
-        assert!(app.config.fullscreen);
-        assert_eq!(app.value_text(Setting::Fullscreen), on_off(true));
-        assert!(app.dirty());
-        type_char(&mut app, ' ');
-        assert!(!app.config.fullscreen);
-    }
-
-    #[test]
-    fn toggles_flip_with_enter_and_space() {
-        let (mut app, _) = app_with(Config::default(), None, true);
-        select(&mut app, Setting::Mono);
-        press(&mut app, KeyCode::Enter);
-        assert!(app.config.output.mono);
-        type_char(&mut app, ' ');
-        assert!(!app.config.output.mono);
+        assert_eq!(value(&app, "profiler"), Some(Value::Boolean(true)));
+        assert!(!app.dirty());
+        select(&mut app, "fullscreen");
+        press(&mut app, KeyCode::Right);
+        assert_eq!(text(&app, "fullscreen"), on_off(true));
     }
 
     #[test]
     fn devices_come_with_a_system_default_first() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        select(&mut app, Setting::OutputDevice);
-        assert_eq!(app.value_text(Setting::OutputDevice), "System default");
+        select(&mut app, "output.device");
+        assert_eq!(text(&app, "output.device"), "System default");
         let labels: Vec<_> = app
-            .choices(Setting::OutputDevice)
+            .choices("output.device")
             .into_iter()
             .map(|c| c.label)
             .collect();
@@ -1208,8 +1064,11 @@ pub(crate) mod tests {
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.config.output.device.as_deref(), Some("alsa:a"));
-        assert_eq!(app.value_text(Setting::OutputDevice), "Speakers");
+        assert_eq!(value(&app, "output.device"), Some(Value::from("alsa:a")));
+        assert_eq!(text(&app, "output.device"), "Speakers");
+        press(&mut app, KeyCode::Left);
+        assert_eq!(value(&app, "output.device"), None);
+        assert!(!app.dirty());
     }
 
     #[test]
@@ -1217,12 +1076,9 @@ pub(crate) mod tests {
         let mut config = Config::default();
         config.input.device = Some("usb:gone".into());
         let (app, _) = app_with(config, None, true);
-        let choices = app.choices(Setting::InputDevice);
-        assert_eq!(
-            choices.last().unwrap().value,
-            SettingValue::Device(Some("usb:gone".into()))
-        );
-        assert_eq!(app.value_text(Setting::InputDevice), "usb:gone (not found)");
+        let choices = app.choices("input.device");
+        assert_eq!(choices.last().unwrap().value, Some(Value::from("usb:gone")));
+        assert_eq!(text(&app, "input.device"), "usb:gone (not found)");
     }
 
     #[test]
@@ -1232,62 +1088,62 @@ pub(crate) mod tests {
             id: "old-id".into(),
             name: "Keys".into(),
         });
-        let (mut app, _) = app_with(config.clone(), None, true);
-        assert_eq!(app.value_text(Setting::MidiInput), "Keys 20:0");
-        select(&mut app, Setting::MidiInput);
+        let (mut app, _) = app_with(config, None, true);
+        assert_eq!(text(&app, "midi.input"), "Keys 20:0");
+        select(&mut app, "midi.input");
         press(&mut app, KeyCode::Enter);
         let InputMode::Pick(picker) = &app.mode else {
             panic!()
         };
         assert_eq!(picker.cursor, 1);
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.config.midi.input, config.midi.input);
+        assert_eq!(
+            saved_port(app.document.get("midi.input")).unwrap().id,
+            "old-id"
+        );
         assert!(!app.dirty());
     }
 
     #[test]
     fn a_new_midi_port_is_saved_by_id_and_plain_name() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        select(&mut app, Setting::MidiOutput);
+        select(&mut app, "midi.output");
         press(&mut app, KeyCode::Right);
-        let port = app.config.midi.output.clone().unwrap();
+        let port = saved_port(app.document.get("midi.output")).unwrap();
         assert_eq!((port.id.as_str(), port.name.as_str()), ("21:0", "Synth"));
         press(&mut app, KeyCode::Right);
-        assert_eq!(app.config.midi.output, None);
+        assert_eq!(value(&app, "midi.output"), None);
     }
 
     #[test]
     fn numbers_stay_within_the_apps_limits() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        app.set_number(Setting::PreviewGain, 10.0);
-        assert_eq!(app.config.output.preview_gain, PREVIEW_GAIN_RANGE[1]);
-        app.set_number(Setting::PreviewGain, -100.0);
-        assert_eq!(app.config.output.preview_gain, PREVIEW_GAIN_RANGE[0]);
-        app.set_number(Setting::InputGain, 99.0);
-        assert_eq!(app.config.input.gain, INPUT_GAIN_RANGE[1]);
-        app.set_number(Setting::InputGain, -99.0);
-        assert_eq!(app.config.input.gain, INPUT_GAIN_RANGE[0]);
-        app.set_number(Setting::MidiOffset, 5000.0);
-        assert_eq!(app.config.midi.offset_ms, MAX_OFFSET_MS);
-        app.set_number(Setting::MidiOffset, -5000.0);
-        assert_eq!(app.config.midi.offset_ms, -MAX_OFFSET_MS);
-        app.set_number(Setting::MidiOffset, f32::NAN);
-        assert_eq!(app.config.midi.offset_ms, MAX_OFFSET_MS);
-    }
-
-    #[test]
-    fn the_limits_match_what_the_app_allows() {
-        assert_eq!(PREVIEW_GAIN_RANGE, [-40.0, 0.0]);
-        assert_eq!(INPUT_GAIN_RANGE, [-20.0, 30.0]);
-        assert_eq!(MAX_OFFSET_MS, 200);
+        let float = |app: &App, key| match app.document.get(key) {
+            Some(Value::Float(number)) => *number,
+            other => panic!("{other:?}"),
+        };
+        app.set_number("output.preview_gain", 10.0);
+        assert_eq!(float(&app, "output.preview_gain"), 0.0);
+        app.set_number("output.preview_gain", -100.0);
+        assert_eq!(float(&app, "output.preview_gain"), -40.0);
+        app.set_number("input.gain", 99.0);
+        assert_eq!(float(&app, "input.gain"), 30.0);
+        app.set_number("input.gain", -99.0);
+        assert_eq!(float(&app, "input.gain"), -20.0);
+        app.set_number("midi.offset_ms", 5000.0);
+        assert_eq!(value(&app, "midi.offset_ms"), Some(Value::Integer(200)));
+        app.set_number("midi.offset_ms", -5000.0);
+        assert_eq!(value(&app, "midi.offset_ms"), Some(Value::Integer(-200)));
+        app.set_number("midi.offset_ms", f64::NAN);
+        assert_eq!(value(&app, "midi.offset_ms"), Some(Value::Integer(200)));
     }
 
     #[test]
     fn typing_a_number() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        select(&mut app, Setting::PreviewGain);
+        select(&mut app, "output.preview_gain");
         press(&mut app, KeyCode::Enter);
-        assert!(matches!(app.mode, InputMode::Number(_)));
+        assert!(matches!(app.mode, InputMode::Edit(_)));
         for _ in 0..3 {
             press(&mut app, KeyCode::Backspace);
         }
@@ -1295,24 +1151,27 @@ pub(crate) mod tests {
             type_char(&mut app, c);
         }
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.config.output.preview_gain, -12.0);
+        assert_eq!(
+            value(&app, "output.preview_gain"),
+            Some(Value::Float(-12.0))
+        );
         assert!(matches!(app.mode, InputMode::Browse));
     }
 
     #[test]
     fn something_that_isnt_a_number_is_refused_and_the_box_stays() {
         let (mut app, _) = app_with(Config::default(), None, true);
-        select(&mut app, Setting::MidiOffset);
+        select(&mut app, "midi.offset_ms");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Backspace);
         type_char(&mut app, '-');
         type_char(&mut app, '-');
         press(&mut app, KeyCode::Enter);
-        assert!(matches!(app.mode, InputMode::Number(_)));
+        assert!(matches!(app.mode, InputMode::Edit(_)));
         assert_eq!(app.status.as_ref().unwrap().tone, StatusTone::Bad);
         press(&mut app, KeyCode::Esc);
         assert!(matches!(app.mode, InputMode::Browse));
-        assert_eq!(app.config.midi.offset_ms, 0);
+        assert_eq!(value(&app, "midi.offset_ms"), Some(Value::Integer(0)));
     }
 
     #[test]
@@ -1325,11 +1184,64 @@ pub(crate) mod tests {
         });
         let (mut app, _) = app_with(config, None, true);
         assert_eq!(app.items().len(), 2 + 14 + 1);
-        select(&mut app, Setting::Filter(0));
-        assert_eq!(app.label_text(Setting::Filter(0)), "scanlines");
+        app.selected = app.items().len() - 1;
+        let item = app.selected_item();
+        assert_eq!(app.label_text(&item), "scanlines");
         press(&mut app, KeyCode::Enter);
-        assert!(!app.config.filters[0].enabled);
-        assert_eq!(app.value_text(Setting::Filter(0)), "[ ] off");
+        assert_eq!(app.document.filter(0), Some(("scanlines", false)));
+        assert_eq!(app.value_text(&item), "[ ] off");
+        assert!(app.help().contains("screen filter"));
+    }
+
+    const FILE_WITH_EXTRAS: &str = "video = \"pal\"\ntheme = \"dark\"\nzoom = 2\nratio = 1.5\nlayers = [1, 2]\n\n[output]\nmono = true\nlatency = 40\n";
+
+    #[test]
+    fn a_key_only_the_file_has_is_a_row_with_a_raw_editor_and_survives_saving() {
+        let (mut app, path) = app_on_file("unknown", FILE_WITH_EXTRAS);
+        assert_eq!(text(&app, "theme"), "dark");
+        assert_eq!(text(&app, "zoom"), "2");
+        assert_eq!(text(&app, "ratio"), "1.5");
+        assert_eq!(text(&app, "output.latency"), "40");
+        select(&mut app, "theme");
+        assert_eq!(app.help(), "No description yet.");
+        press(&mut app, KeyCode::Enter);
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Backspace);
+        }
+        for c in "light".chars() {
+            type_char(&mut app, c);
+        }
+        press(&mut app, KeyCode::Enter);
+        select(&mut app, "zoom");
+        press(&mut app, KeyCode::Right);
+        select(&mut app, "output.mono");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.dirty());
+        assert!(app.save());
+
+        let written = fs::read_to_string(&path).unwrap();
+        for wanted in [
+            "theme = 'light'",
+            "zoom = 3",
+            "ratio = 1.5",
+            "latency = 40",
+            "mono = false",
+            "layers = [",
+        ] {
+            assert!(written.contains(wanted), "{wanted} in\n{written}");
+        }
+        assert_eq!(Config::load_from_path(&path).1, None);
+    }
+
+    #[test]
+    fn a_list_or_table_in_the_file_is_shown_and_left_alone() {
+        let (mut app, _) = app_on_file("locked", FILE_WITH_EXTRAS);
+        assert_eq!(text(&app, "layers"), LOCKED_TEXT);
+        select(&mut app, "layers");
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.mode, InputMode::Browse));
+        assert_eq!(app.status.as_ref().unwrap().tone, StatusTone::Bad);
+        assert!(!app.dirty());
     }
 
     #[test]
@@ -1337,7 +1249,7 @@ pub(crate) mod tests {
         let dir = folder("save");
         let path = dir.join("config.toml");
         let (mut app, _) = app_with(Config::default(), Some(path.clone()), true);
-        select(&mut app, Setting::Mono);
+        select(&mut app, "output.mono");
         press(&mut app, KeyCode::Enter);
         assert!(app.dirty());
         type_char(&mut app, 's');
@@ -1368,7 +1280,7 @@ pub(crate) mod tests {
         let dir = folder("quit");
         let path = dir.join("config.toml");
         let (mut app, _) = app_with(Config::default(), Some(path.clone()), true);
-        select(&mut app, Setting::Mono);
+        select(&mut app, "output.mono");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Esc);
         assert!(!app.should_quit());
@@ -1391,7 +1303,7 @@ pub(crate) mod tests {
         let dir = folder("save-quit");
         let path = dir.join("config.toml");
         let (mut app, _) = app_with(Config::default(), Some(path.clone()), true);
-        select(&mut app, Setting::Hear);
+        select(&mut app, "input.hear");
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Char('q'));
         press(&mut app, KeyCode::Enter);
@@ -1412,7 +1324,7 @@ pub(crate) mod tests {
         let dir = folder("start");
         let path = dir.join("config.toml");
         let (mut app, calls) = app_with(Config::default(), Some(path.clone()), true);
-        select(&mut app, Setting::Mono);
+        select(&mut app, "output.mono");
         press(&mut app, KeyCode::Enter);
         type_char(&mut app, 'r');
         assert!(calls.borrow().started.is_empty());
@@ -1434,7 +1346,7 @@ pub(crate) mod tests {
         let dir = folder("start-nosave");
         let path = dir.join("config.toml");
         let (mut app, calls) = app_with(Config::default(), Some(path.clone()), true);
-        select(&mut app, Setting::Mono);
+        select(&mut app, "output.mono");
         press(&mut app, KeyCode::Enter);
         type_char(&mut app, 'r');
         type_char(&mut app, 'd');
@@ -1499,6 +1411,7 @@ pub(crate) mod tests {
         assert!(!path.exists());
         type_char(&mut app, 's');
         assert!(path.exists());
+        assert_eq!(Config::load_from_path(&path), (Config::default(), None));
         assert!(path.with_extension("toml.bak").exists());
     }
 
@@ -1528,13 +1441,13 @@ pub(crate) mod tests {
         let mono = app
             .items()
             .iter()
-            .position(|i| *i == ListItem::Setting(Setting::Mono))
+            .position(|i| *i == setting("output.mono"))
             .unwrap();
         let hits = vec![(Rect::new(0, 5, 20, 1), HitTarget::Item(mono))];
         app.handle_mouse(click(3, 5), &hits);
-        assert!(app.config.output.mono);
+        assert_eq!(value(&app, "output.mono"), Some(Value::Boolean(true)));
         app.handle_mouse(click(50, 9), &hits);
-        assert!(app.config.output.mono);
+        assert_eq!(value(&app, "output.mono"), Some(Value::Boolean(true)));
     }
 
     #[test]
