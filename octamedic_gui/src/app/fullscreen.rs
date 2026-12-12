@@ -71,7 +71,7 @@ fn shape([width, height]: [u32; 2]) -> f32 {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Step {
+pub enum FullscreenStep {
     Enter,
     Leave,
 }
@@ -101,7 +101,7 @@ impl Default for FullscreenState {
 }
 
 impl FullscreenState {
-    pub fn step(&mut self, wanted: bool, needed: [u32; 2], now: Instant) -> Option<Step> {
+    pub fn step(&mut self, wanted: bool, needed: [u32; 2], now: Instant) -> Option<FullscreenStep> {
         let target = match wanted {
             true => Applied::Fullscreen(needed),
             false => Applied::Windowed,
@@ -112,8 +112,8 @@ impl FullscreenState {
         self.applied = target;
         self.asked_at = now;
         return Some(match wanted {
-            true => Step::Enter,
-            false => Step::Leave,
+            true => FullscreenStep::Enter,
+            false => FullscreenStep::Leave,
         });
     }
 
@@ -401,9 +401,15 @@ mod tests {
         let now = Instant::now();
         let mut fullscreen = FullscreenState::default();
         assert_eq!(fullscreen.step(false, SCREEN, now), None);
-        assert_eq!(fullscreen.step(true, SCREEN, now), Some(Step::Enter));
+        assert_eq!(
+            fullscreen.step(true, SCREEN, now),
+            Some(FullscreenStep::Enter)
+        );
         assert_eq!(fullscreen.step(true, SCREEN, now), None);
-        assert_eq!(fullscreen.step(false, SCREEN, now), Some(Step::Leave));
+        assert_eq!(
+            fullscreen.step(false, SCREEN, now),
+            Some(FullscreenStep::Leave)
+        );
         assert_eq!(fullscreen.step(false, SCREEN, now), None);
     }
 
@@ -411,8 +417,14 @@ mod tests {
     fn a_new_screen_size_picks_the_mode_again() {
         let now = Instant::now();
         let mut fullscreen = FullscreenState::default();
-        assert_eq!(fullscreen.step(true, SCREEN, now), Some(Step::Enter));
-        assert_eq!(fullscreen.step(true, [640, 400], now), Some(Step::Enter));
+        assert_eq!(
+            fullscreen.step(true, SCREEN, now),
+            Some(FullscreenStep::Enter)
+        );
+        assert_eq!(
+            fullscreen.step(true, [640, 400], now),
+            Some(FullscreenStep::Enter)
+        );
         assert_eq!(fullscreen.step(true, [640, 400], now), None);
     }
 
@@ -428,6 +440,9 @@ mod tests {
         assert!(fullscreen.left_by_system(false, later));
         assert!(!fullscreen.left_by_system(false, later));
         assert_eq!(fullscreen.step(false, SCREEN, later), None);
-        assert_eq!(fullscreen.step(true, SCREEN, later), Some(Step::Enter));
+        assert_eq!(
+            fullscreen.step(true, SCREEN, later),
+            Some(FullscreenStep::Enter)
+        );
     }
 }

@@ -24,7 +24,7 @@ use rustuition::{
 use crate::macos;
 use crate::{
     app::{
-        fullscreen::{self, FullscreenState, Step},
+        fullscreen::{self, FullscreenState, FullscreenStep},
         keypad,
         main_view::MainView,
         profiling::{self, ProfilerConditions, Profiling},
@@ -248,8 +248,8 @@ impl App {
         }
         let needed = fullscreen::screen_pixels(self.video);
         match self.fullscreen.step(self.state.fullscreen(), needed, now) {
-            Some(Step::Enter) => fullscreen::enter(window, needed),
-            Some(Step::Leave) => fullscreen::leave(window),
+            Some(FullscreenStep::Enter) => fullscreen::enter(window, needed),
+            Some(FullscreenStep::Leave) => fullscreen::leave(window),
             None => {}
         }
     }
