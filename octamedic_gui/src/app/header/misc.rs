@@ -228,10 +228,10 @@ impl Gadget<AppState, Event> for Misc {
             .undo_palette
             .get_or_insert_with(|| state.palette.clone());
         if self.res.clicked().is_some() {
-            state.palette = screen_palette(&OctamedColorPalette::DEFAULT);
+            state.set_palette(screen_palette(&OctamedColorPalette::DEFAULT));
         }
         if self.undo.clicked().is_some() {
-            state.palette = undo_palette.clone();
+            state.set_palette(undo_palette.clone());
         }
         let (confirm, choices) = self
             .danger_buttons
@@ -257,7 +257,7 @@ impl Gadget<AppState, Event> for Misc {
         for (index, channel) in Channel::ALL.into_iter().enumerate() {
             let dragged = self.sliders[index].value() as u8;
             if dragged != self.levels[index] {
-                state.palette.set_channel(pen, channel, dragged);
+                state.set_palette_channel(pen, channel, dragged);
             }
             let level = state.palette.channel(pen, channel);
             self.sliders[index].set_value(level as u16);
