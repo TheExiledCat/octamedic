@@ -30,7 +30,7 @@ use octamedic_core::{
         MidiPortSender, describe, find_device, input_devices, octamed_note, output_devices,
     },
 };
-use rustuition::palette::{Color, IntuitionColorPalette};
+use rustuition::palette::{Channel, Color, IntuitionColorPalette, Pen};
 
 use crate::{
     app::{
@@ -349,6 +349,14 @@ pub fn screen_palette(palette: &OctamedColorPalette) -> IntuitionColorPalette {
     return IntuitionColorPalette::new(colors);
 }
 
+fn song_palette(palette: &IntuitionColorPalette) -> OctamedColorPalette {
+    let mut colors = OctamedColorPalette::DEFAULT;
+    for pen in 0..PALETTE_SIZE {
+        colors.set(pen, palette.get(Pen(pen)).0);
+    }
+    return colors;
+}
+
 impl AppState {
     pub fn new(project: OctamedicProject, engine: EngineHandle) -> Self {
         return Self::with_config(project, engine, Config::default(), None);
@@ -523,6 +531,18 @@ impl AppState {
     pub fn project_mut(&mut self) -> &mut OctamedicProject {
         self.has_changes = true;
         return &mut self.project;
+    }
+
+    pub fn set_palette(&mut self, palette: IntuitionColorPalette) {
+        self.palette = palette;
+        let colors = song_palette(&self.palette);
+        self.project_mut().set_palette(colors);
+    }
+
+    pub fn set_palette_channel(&mut self, pen: Pen, channel: Channel, level: u8) {
+        let mut palette = self.palette.clone();
+        palette.set_channel(pen, channel, level);
+        self.set_palette(palette);
     }
 
     pub fn config(&self) -> &Config {
@@ -2383,6 +2403,22 @@ mod tests {
         };
         assert!(prompt::handle_event(&mut unsaved, &yes));
         assert_eq!(unsaved.song().name(), "kept");
+    }
+
+    #[test]
+    fn palette_edits_reach_the_project_and_count_as_changes() {
+        let mut state = state();
+        assert!(state.is_saved());
+        let original = state.palette.clone();
+        state.set_palette_channel(Pen(4), Channel::Green, 9);
+        assert_eq!(state.project().palette().get(4) >> 4 & 0xF, 9);
+        assert!(!state.is_saved());
+        state.mark_saved();
+        state.set_palette(screen_palette(&OctamedColorPalette::DEFAULT));
+        assert_eq!(state.project().palette(), OctamedColorPalette::DEFAULT);
+        assert!(!state.is_saved());
+        state.set_palette(original.clone());
+        assert_eq!(screen_palette(&state.project().palette()), original);
     }
 
     #[test]

@@ -74,6 +74,10 @@ impl OctamedicProject {
     pub fn palette(&self) -> OctamedColorPalette {
         return self.palette;
     }
+
+    pub fn set_palette(&mut self, palette: OctamedColorPalette) {
+        self.palette = palette;
+    }
 }
 
 impl Default for OctamedicProject {
@@ -800,6 +804,22 @@ mod tests {
             assert_eq!(reloaded.palette(), original.palette(), "{name}");
             assert_eq!(reloaded.annotation, original.annotation, "{name}");
         }
+    }
+
+    #[test]
+    fn an_edited_palette_is_saved() {
+        let mut original = OctamedicProject::new();
+        let mut palette = OctamedColorPalette::DEFAULT;
+        palette.set(3, 0x123);
+        palette.set(7, 0xABC);
+        original.set_palette(palette);
+        let bytes = OctamedMMDWriter::new()
+            .write_module(&original.to_module())
+            .unwrap();
+        let reparsed = OctamedMMDParser::new()
+            .parse_module(&mut Cursor::new(bytes), Offset(0))
+            .unwrap();
+        assert_eq!(OctamedicProject::from_module(&reparsed).palette(), palette);
     }
 
     #[test]
