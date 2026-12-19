@@ -28,6 +28,7 @@ pub enum SampledAction {
     FilterOff,
     FilterOn,
     SetPitch,
+    StopSong,
     StopNote,
 }
 
@@ -571,7 +572,12 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
     misc(
         0xFE,
         0xFE,
-        effect("Stop song", Fixed("FE"), "Stops the song.", None),
+        effect(
+            "Stop song",
+            Fixed("FE"),
+            "Stops the song.",
+            Some(S::StopSong),
+        ),
         None,
     ),
     misc(
@@ -633,6 +639,7 @@ mod tests {
         S::FilterOff,
         S::FilterOn,
         S::SetPitch,
+        S::StopSong,
         S::StopNote,
     ];
 

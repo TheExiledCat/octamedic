@@ -121,6 +121,8 @@ pub struct OctamedicEngine {
     holds: [Hold; MAX_TRACKS],
     // the line's command on each track, which runs again on every tick
     active_effects: [ActiveEffect; MAX_TRACKS],
+    // set by a line's command, which stops the song once the line has played
+    stop_after_line: bool,
     voice_states: [VoiceState; MAX_TRACKS],
     active_instrument: Option<InstrumentId>,
 }
@@ -189,6 +191,7 @@ impl OctamedicEngine {
             note_volumes: [0; MAX_TRACKS],
             holds: [Hold::default(); MAX_TRACKS],
             active_effects: [ActiveEffect::default(); MAX_TRACKS],
+            stop_after_line: false,
             voice_states: [VoiceState::default(); MAX_TRACKS],
             active_instrument: None,
         };
@@ -736,6 +739,10 @@ impl OctamedicEngine {
             }
             self.holds[track].paused = self.next_line_has_hold_symbol(track);
         }
+        if self.stop_after_line {
+            self.stop_after_line = false;
+            self.stop();
+        }
     }
 
     // after the line's note, so they act on it
@@ -802,6 +809,11 @@ impl OctamedicEngine {
             SampledAction::StopNote => {
                 if first {
                     self.release_voice(track);
+                }
+            }
+            SampledAction::StopSong => {
+                if first {
+                    self.stop_after_line = true;
                 }
             }
             SampledAction::VolumeSlide => {
@@ -3381,6 +3393,18 @@ mod tests {
         assert_eq!(ticks[0], [vec![0x90, 48, 127]]);
         assert_eq!(ticks[2], [vec![0x80, 48, 0]]);
         assert!(ticks[3].is_empty());
+    }
+
+    #[test]
+    fn stop_song_stops_the_song_after_its_line() {
+        let (mut stopping, commands, status) = engine();
+        start_lines(&commands, &[(0, 0, 0x0F, 0xFE)], 3);
+        run(&mut stopping, 1);
+        assert_eq!(status.play_mode(), PlayMode::Paused);
+        let (mut playing, commands, status) = engine();
+        start_lines(&commands, &[(0, 0, 0, 0)], 3);
+        run(&mut playing, 1);
+        assert_eq!(status.play_mode(), PlayMode::Pattern);
     }
 
     #[test]

@@ -210,6 +210,8 @@ played one.
 
 0FFF stops the track's note: the sample's DMA goes off and a MIDI instrument sends its note off.
 
+0FFE stops the song once its line has played, the same as the stop button.
+
 ## Not done yet
 
 - Effects without an action in the tables.
