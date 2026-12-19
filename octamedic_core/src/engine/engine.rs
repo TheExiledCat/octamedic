@@ -384,7 +384,7 @@ impl OctamedicEngine {
             EngineCommand::ReleaseNote { track } => self.release(track),
             EngineCommand::Preview(Some((sample, note))) => {
                 let played = sample_note(note.value, 0, 0, sample.octaves);
-                self.trigger(PREVIEW_CHANNEL, sample, played, self.preview_volume);
+                self.trigger(PREVIEW_CHANNEL, sample, played, self.preview_volume, 0);
                 self.voices[PREVIEW_CHANNEL] = None;
             }
             EngineCommand::Preview(None) => self.release(PREVIEW_CHANNEL),
@@ -721,6 +721,9 @@ impl OctamedicEngine {
             let mut triggered = false;
             if line.note.value != 0 {
                 let mut start = NoteOn::new(line.note, instrument);
+                if sampled == Some(SampledAction::SampleOffset) {
+                    start.start_offset = line.command_value as usize * SAMPLE_OFFSET_STEP;
+                }
                 if sampled == Some(SampledAction::SetVolume) {
                     start.volume = Some(volume_from_argument(line.command_value, self.volumes_hex));
                 }
@@ -816,6 +819,7 @@ impl OctamedicEngine {
                     self.stop_after_line = true;
                 }
             }
+            SampledAction::SampleOffset => {}
             SampledAction::VolumeSlide => {
                 if !first {
                     self.slide_volume(track, argument);
@@ -1040,6 +1044,7 @@ impl OctamedicEngine {
             instrument: instrument_number,
             volume: line_volume,
             plays_sample,
+            start_offset,
         } = start;
         if track >= MAX_TRACKS || note.value == 0 || note.value > MAX_NOTE {
             return false;
@@ -1080,7 +1085,7 @@ impl OctamedicEngine {
         };
         let played = sample_note(note.value, transpose, finetune, sample.octaves);
         let volume = self.mixed_volume(track, self.note_volumes[track]);
-        self.trigger(track, sample, played, volume);
+        self.trigger(track, sample, played, volume, start_offset);
         self.voices[track] = instrument_id;
         return true;
     }
@@ -1104,6 +1109,7 @@ impl OctamedicEngine {
         sample: Arc<OctamedicSample>,
         played: SampleNote,
         volume: u8,
+        start_offset: usize,
     ) {
         let copy = sample.octave_copy(played.copy);
         let repeat_range = match self.player_mode {
@@ -1122,14 +1128,21 @@ impl OctamedicEngine {
                     len: repeat.len(),
                 },
             ),
-            None => (
-                copy.data.end,
+            None => (copy.data.end, silence()),
+        };
+        // an offset past the end of what plays leaves only silence
+        let start = copy.data.start + start_offset;
+        let (first, repeat) = if start < end {
+            (
                 PaulaWrite::Sample {
-                    sample: SILENCE.clone(),
-                    start: 0,
-                    len: SILENCE.data.len(),
+                    sample,
+                    start,
+                    len: end - start,
                 },
-            ),
+                repeat,
+            )
+        } else {
+            (silence(), silence())
         };
         if let Some(state) = self.voice_states.get_mut(channel) {
             state.period = Some(played.period);
@@ -1137,11 +1150,7 @@ impl OctamedicEngine {
         }
         let writes = [
             PaulaWrite::DmaOff,
-            PaulaWrite::Sample {
-                sample,
-                start: copy.data.start,
-                len: end - copy.data.start,
-            },
+            first,
             PaulaWrite::Period(played.period),
             PaulaWrite::Volume(volume),
             PaulaWrite::DmaOn,
@@ -1269,7 +1278,16 @@ impl OctamedicEngine {
     }
 }
 
+const SAMPLE_OFFSET_STEP: usize = 256;
 const MAX_SECONDARY_TEMPO: u8 = 0x20;
+fn silence() -> PaulaWrite {
+    return PaulaWrite::Sample {
+        sample: SILENCE.clone(),
+        start: 0,
+        len: SILENCE.data.len(),
+    };
+}
+
 const MIN_SLIDE_PERIOD: i32 = 113;
 const MAX_SLIDE_PERIOD: i32 = 856;
 const BENDER_CENTRE: u16 = 0x2000;
@@ -1295,6 +1313,8 @@ struct NoteOn {
     volume: Option<u8>,
     // false to leave the sample voice alone, with the note only sent to MIDI
     plays_sample: bool,
+    // bytes into the played octave copy
+    start_offset: usize,
 }
 
 impl NoteOn {
@@ -1304,6 +1324,7 @@ impl NoteOn {
             instrument,
             volume: None,
             plays_sample: true,
+            start_offset: 0,
         };
     }
 }
@@ -3405,6 +3426,64 @@ mod tests {
         start_lines(&commands, &[(0, 0, 0, 0)], 3);
         run(&mut playing, 1);
         assert_eq!(status.play_mode(), PlayMode::Pattern);
+    }
+
+    fn offset_instrument(
+        octaves: SampleOctaves,
+        len: usize,
+        repeat: Option<(usize, usize)>,
+    ) -> impl FnOnce(&mut OctamedicInstrument) {
+        return move |instrument| {
+            instrument.kind = InstrumentKind::Sample(Arc::new(OctamedicSample {
+                data: vec![100; len],
+                repeat,
+                octaves,
+            }));
+        };
+    }
+
+    // the sample ranges written in the first tick, as start, length and whether it's silence
+    fn ranges(ticks: &[Vec<PaulaWrite>]) -> Vec<(usize, usize, bool)> {
+        return ticks[0]
+            .iter()
+            .filter_map(|write| match write {
+                PaulaWrite::Sample { sample, start, len } => {
+                    Some((*start, *len, sample.data.iter().all(|byte| *byte == 0)))
+                }
+                _ => None,
+            })
+            .collect();
+    }
+
+    #[test]
+    fn sample_offset_starts_the_sample_that_many_256_bytes_in() {
+        let configure = offset_instrument(SampleOctaves::One, 1024, None);
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x02)], 2, 1);
+        assert_eq!(ranges(&ticks)[0], (512, 512, false));
+    }
+
+    #[test]
+    fn sample_offset_keeps_the_loop() {
+        let configure = offset_instrument(SampleOctaves::One, 1024, Some((512, 1024)));
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x01)], 2, 1);
+        assert_eq!(ranges(&ticks), [(256, 768, false), (512, 512, false)]);
+    }
+
+    #[test]
+    fn sample_offset_counts_from_the_played_octave_copy() {
+        let configure = offset_instrument(SampleOctaves::Two, 768, None);
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x01)], 2, 1);
+        assert_eq!(ranges(&ticks)[0], (512, 256, false));
+    }
+
+    #[test]
+    fn sample_offset_past_the_end_plays_silence() {
+        let configure = offset_instrument(SampleOctaves::One, 1024, None);
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x04)], 2, 1);
+        assert!(ranges(&ticks)[0].2);
+        let configure = offset_instrument(SampleOctaves::One, 1024, Some((512, 1024)));
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0xFF)], 2, 1);
+        assert!(ranges(&ticks).iter().all(|range| range.2));
     }
 
     #[test]

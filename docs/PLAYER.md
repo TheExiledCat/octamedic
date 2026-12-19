@@ -212,6 +212,10 @@ played one.
 
 0FFE stops the song once its line has played, the same as the stop button.
 
+19 starts the sample xx times 256 bytes in, on a line with a note. The offset counts from the start
+of the octave copy the note plays, and the loop stays as it is. An offset past the end of what
+plays leaves only silence.
+
 ## Not done yet
 
 - Effects without an action in the tables.
