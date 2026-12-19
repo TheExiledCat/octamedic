@@ -761,6 +761,11 @@ impl OctamedicEngine {
                     self.slide_period(track, -(argument as i32));
                 }
             }
+            SampledAction::SlideDown => {
+                if !first {
+                    self.slide_period(track, argument as i32);
+                }
+            }
         }
     }
 
@@ -768,6 +773,7 @@ impl OctamedicEngine {
         match action {
             MidiAction::SetVelocity => {}
             MidiAction::BenderUp => self.bend(track, argument, tick, true),
+            MidiAction::BenderDown => self.bend(track, argument, tick, false),
         }
     }
 
@@ -2973,6 +2979,32 @@ mod tests {
                 .flatten()
                 .all(|write| !matches!(write, PaulaWrite::Period(_)))
         );
+    }
+
+    #[test]
+    fn slide_down_raises_the_period_every_tick_but_the_first() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x02, 0x10)], 4, 4);
+        assert_eq!(periods(&ticks), [428, 444, 460, 476]);
+    }
+
+    #[test]
+    fn slide_down_stops_at_the_longest_period() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x02, 0xFF)], 4, 4);
+        assert_eq!(periods(&ticks), [428, 683, 856, 856]);
+    }
+
+    #[test]
+    fn bender_down_lowers_the_bender_every_tick_but_the_first() {
+        let ticks = midi_ticks(&[(0, 13, 0x02, 0x10)], 3, 3);
+        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x3F]]);
+        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x3E]]);
+    }
+
+    #[test]
+    fn bender_down_stops_at_the_bottom() {
+        let ticks = midi_ticks(&[(0, 13, 0x02, 0xFF)], 8, 8);
+        assert_eq!(ticks[5], [vec![0xE0, 0x00, 0x00]]);
+        assert_eq!(ticks[7], [vec![0xE0, 0x00, 0x00]]);
     }
 
     #[test]

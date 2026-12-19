@@ -182,6 +182,9 @@ raises the pitch. 00 does nothing. On a MIDI instrument it raises the pitch bend
 tick instead, up to the 14 bit maximum, and sends it on the instrument's channel. A new note doesn't
 reset the bender, 01 with 00 on a line's first tick does.
 
+02 is the same the other way: it raises the period down to 856, or lowers the pitch bender down to
+nothing.
+
 ## Not done yet
 
 - Effects without an action in the tables.

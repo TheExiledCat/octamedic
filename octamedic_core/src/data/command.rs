@@ -21,12 +21,14 @@ pub enum Argument {
 pub enum SampledAction {
     SetVolume,
     SlideUp,
+    SlideDown,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MidiAction {
     SetVelocity,
     BenderUp,
+    BenderDown,
 }
 
 /// A command for one kind of track. `action` is None for a command that is documented but not
@@ -139,13 +141,13 @@ pub const EFFECTS: &[EffectInfo] = &[
             "Slide down",
             Xx,
             "Raises the period by xx on every tick after the first.",
-            None,
+            Some(S::SlideDown),
         ),
         effect(
             "Pitch bender down",
             Xx,
             "Lowers the pitch bender by 8 times xx on every tick after the first. 00 resets it.",
-            None,
+            Some(M::BenderDown),
         ),
     ),
     info(
@@ -611,9 +613,9 @@ pub fn actions(id: u8, argument: u8) -> (Option<SampledAction>, Option<MidiActio
 mod tests {
     use super::*;
 
-    const SAMPLED_ACTIONS: &[SampledAction] = &[S::SetVolume, S::SlideUp];
+    const SAMPLED_ACTIONS: &[SampledAction] = &[S::SetVolume, S::SlideUp, S::SlideDown];
 
-    const MIDI_ACTIONS: &[MidiAction] = &[M::SetVelocity, M::BenderUp];
+    const MIDI_ACTIONS: &[MidiAction] = &[M::SetVelocity, M::BenderUp, M::BenderDown];
 
     fn sampled_effects() -> Vec<Effect<SampledAction>> {
         let from_effects = EFFECTS.iter().filter_map(|info| info.sampled);
