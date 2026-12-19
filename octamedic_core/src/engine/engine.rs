@@ -16,7 +16,7 @@ use crate::{
         paula::{PaulaRenderer, PaulaWrite, PlayerMode, Renderer, SILENCE},
     },
     data::{
-        command::SET_VOLUME,
+        command::{MidiAction, SET_VOLUME, SampledAction, actions},
         instrument::{InstrumentId, MAX_INSTRUMENT_VOLUME, OctamedicInstrument, OctamedicSample},
         note::OctamedicNote,
         pattern::{MAX_TRACKS, OctamedicPattern, OctamedicPatternTrack, PatternId},
@@ -119,6 +119,8 @@ pub struct OctamedicEngine {
     // before track and master volume
     note_volumes: [u8; MAX_TRACKS],
     holds: [Hold; MAX_TRACKS],
+    // the line's command on each track, which runs again on every tick
+    active_effects: [ActiveEffect; MAX_TRACKS],
     active_instrument: Option<InstrumentId>,
 }
 
@@ -185,6 +187,7 @@ impl OctamedicEngine {
             voices: [None; MAX_TRACKS + 1],
             note_volumes: [0; MAX_TRACKS],
             holds: [Hold::default(); MAX_TRACKS],
+            active_effects: [ActiveEffect::default(); MAX_TRACKS],
             active_instrument: None,
         };
     }
@@ -369,7 +372,7 @@ impl OctamedicEngine {
                 note,
                 instrument,
             } => {
-                if self.note_on(track, note, Some(instrument), None) {
+                if self.note_on(track, NoteOn::new(note, Some(instrument))) {
                     self.report_note(track, note);
                 }
             }
@@ -532,6 +535,7 @@ impl OctamedicEngine {
         self.mode = PlayMode::Paused;
         self.status.set_play_mode(PlayMode::Paused);
         self.release_all();
+        self.active_effects = [ActiveEffect::default(); MAX_TRACKS];
         if was_playing {
             // every channel, not only the ones that had notes
             for channel in 0..crate::data::instrument::MIDI_CHANNELS {
@@ -600,7 +604,11 @@ impl OctamedicEngine {
         if tick == 0 {
             self.play_row();
         }
-        // todo effects
+        if tick > 0 {
+            for track in 0..MAX_TRACKS {
+                self.run_effects(track, tick);
+            }
+        }
     }
 
     fn update_hold(&mut self, track: usize) {
@@ -698,15 +706,24 @@ impl OctamedicEngine {
                 continue;
             };
             let instrument = (line.instrument_id.0 != 0).then_some(line.instrument_id);
+            let (sampled, midi) = actions(line.command_id.0, line.command_value);
+            self.active_effects[track] = ActiveEffect {
+                sampled,
+                midi,
+                argument: line.command_value,
+            };
             let mut triggered = false;
             if line.note.value != 0 {
-                let volume = (line.command_id.0 == SET_VOLUME)
-                    .then(|| volume_from_argument(line.command_value, self.volumes_hex));
-                triggered = self.note_on(track, line.note, instrument, volume);
+                let mut start = NoteOn::new(line.note, instrument);
+                if line.command_id.0 == SET_VOLUME {
+                    start.volume = Some(volume_from_argument(line.command_value, self.volumes_hex));
+                }
+                triggered = self.note_on(track, start);
             } else if let Some(id) = instrument {
                 self.hold_symbol(track, id);
             }
             self.apply_effects(track, line);
+            self.run_effects(track, 0);
             // after the effects, so the meter shows a volume command on the note's line
             if triggered {
                 self.report_note(track, line.note);
@@ -720,6 +737,28 @@ impl OctamedicEngine {
         if cell.command_id.0 == SET_VOLUME {
             self.set_volume(track, cell.command_value);
         }
+    }
+
+    fn run_effects(&mut self, track: usize, tick: u32) {
+        let ActiveEffect {
+            sampled,
+            midi,
+            argument,
+        } = self.active_effects[track];
+        if let Some(action) = sampled {
+            self.run_sampled(track, action, argument, tick);
+        }
+        if let Some(action) = midi {
+            self.run_midi(track, action, argument, tick);
+        }
+    }
+
+    fn run_sampled(&mut self, _track: usize, action: SampledAction, _argument: u8, _tick: u32) {
+        match action {}
+    }
+
+    fn run_midi(&mut self, _track: usize, action: MidiAction, _argument: u8, _tick: u32) {
+        match action {}
     }
 
     // lasts until the track's next note with an instrument number or -|-, or stop. once a hold
@@ -776,13 +815,12 @@ impl OctamedicEngine {
     }
 
     // whether a note started
-    fn note_on(
-        &mut self,
-        track: usize,
-        note: OctamedicNote,
-        instrument_number: Option<InstrumentId>,
-        line_volume: Option<u8>,
-    ) -> bool {
+    fn note_on(&mut self, track: usize, start: NoteOn) -> bool {
+        let NoteOn {
+            note,
+            instrument: instrument_number,
+            volume: line_volume,
+        } = start;
         if track >= MAX_TRACKS || note.value == 0 || note.value > MAX_NOTE {
             return false;
         }
@@ -998,6 +1036,29 @@ impl OctamedicEngine {
             self.release(channel);
         }
     }
+}
+
+struct NoteOn {
+    note: OctamedicNote,
+    instrument: Option<InstrumentId>,
+    volume: Option<u8>,
+}
+
+impl NoteOn {
+    fn new(note: OctamedicNote, instrument: Option<InstrumentId>) -> Self {
+        return Self {
+            note,
+            instrument,
+            volume: None,
+        };
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ActiveEffect {
+    sampled: Option<SampledAction>,
+    midi: Option<MidiAction>,
+    argument: u8,
 }
 
 #[derive(Clone, Copy)]

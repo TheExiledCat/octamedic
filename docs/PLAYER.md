@@ -151,8 +151,15 @@ examples.
 
 ## Effects
 
-`apply_effects` runs on a line's first tick, after its note, and matches the command number to a
-function for that effect. Only 0C so far.
+Every command is in the tables in `data/command.rs`: `EFFECTS` for commands 00 to 1F and
+`MISC_EFFECTS` for the arguments of command 0F. Each entry has the name, argument notation (`xx`
+or `xy`) and description for sampled tracks and for MIDI tracks, which a help screen can list, and
+an action for what the engine does with it, or none while the command isn't played yet.
+
+On a line's first tick `play_row` looks the command up with `actions`, plays the note, then
+`run_effects` runs the actions. They run again on every later tick of the line, with the tick
+number, so each action decides which ticks it acts on. The sampled action acts on the track's
+sample voice and the MIDI action on its MIDI note, so a command can have both.
 
 0C sets the track's volume, read as hex or as two decimal digits depending on the song's VOL HEX/DEC
 setting, and capped at 64. It's the same volume decay fades, and like MED it lasts until the track's
@@ -172,7 +179,7 @@ same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument`
 
 ## Not done yet
 
-- Effects other than 0C. Each gets a function, called from `apply_effects`.
+- Effects without an action in the tables.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
 - Synth instruments. MIDI instruments send their notes, with start, continue, stop and the clock
