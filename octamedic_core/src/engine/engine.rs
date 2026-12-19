@@ -721,7 +721,10 @@ impl OctamedicEngine {
                 if sampled == Some(SampledAction::SetVolume) {
                     start.volume = Some(volume_from_argument(line.command_value, self.volumes_hex));
                 }
-                start.plays_sample = sampled != Some(SampledAction::Portamento);
+                start.plays_sample = !matches!(
+                    sampled,
+                    Some(SampledAction::Portamento | SampledAction::SetPitch)
+                );
                 triggered = self.note_on(track, start);
             } else if let Some(id) = instrument {
                 self.hold_symbol(track, id);
@@ -789,6 +792,11 @@ impl OctamedicEngine {
             SampledAction::FilterOn => {
                 if first {
                     self.renderer.set_filter(true);
+                }
+            }
+            SampledAction::SetPitch => {
+                if first {
+                    self.set_pitch(track, note);
                 }
             }
             SampledAction::VolumeSlide => {
@@ -879,6 +887,17 @@ impl OctamedicEngine {
             period.saturating_add(speed).min(target)
         };
         self.set_period(track, period);
+    }
+
+    // also where a portamento on the following lines slides to
+    fn set_pitch(&mut self, track: usize, note: u8) {
+        if self.voice_states[track].period.is_none() {
+            return;
+        }
+        if let Some(period) = self.note_period(track, note) {
+            self.set_period(track, period);
+            self.voice_states[track].target = Some(period);
+        }
     }
 
     // the period the track's instrument plays the note at
@@ -3310,6 +3329,25 @@ mod tests {
     #[test]
     fn filter_on_turns_the_filter_on_once() {
         assert_eq!(filter_settings(&[(0, 0, 0x0F, 0xF9)], false), [false, true]);
+    }
+
+    #[test]
+    fn set_pitch_changes_the_period_without_playing_the_note() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x0F, 0xFD), (2, 0, 0x03, 0x10)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 6);
+        assert_eq!(periods(&ticks), [428, 428, 214, 214, 214, 214]);
+        for writes in &ticks[2..4] {
+            assert_eq!(writes, &[PaulaWrite::Period(214)][..writes.len()]);
+        }
+    }
+
+    #[test]
+    fn set_pitch_without_a_note_or_a_playing_note_does_nothing() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFD)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 4);
+        assert_eq!(periods(&ticks), [428, 428, 428, 428]);
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x0F, 0xFD)], 2, 2);
+        assert_eq!(periods(&ticks), [0, 0]);
     }
 
     #[test]

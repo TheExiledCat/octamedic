@@ -204,6 +204,10 @@ channel.
 0FF8 turns the low-pass filter off and 0FF9 on. Like 09 it changes the engine only, so the FILTER button in
 the play panel keeps showing the song's setting.
 
+0FFD sets the pitch to the line's note at once, without playing it, so the sample goes on from where
+it is. It also sets the portamento target. It does nothing without a note, or before the track has
+played one.
+
 ## Not done yet
 
 - Effects without an action in the tables.

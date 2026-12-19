@@ -27,6 +27,7 @@ pub enum SampledAction {
     VolumeSlide,
     FilterOff,
     FilterOn,
+    SetPitch,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -561,7 +562,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
             "Set pitch",
             Fixed("FD"),
             "Sets the pitch to the line's note without playing it.",
-            None,
+            Some(S::SetPitch),
         ),
         None,
     ),
@@ -629,6 +630,7 @@ mod tests {
         S::VolumeSlide,
         S::FilterOff,
         S::FilterOn,
+        S::SetPitch,
     ];
 
     const MIDI_ACTIONS: &[MidiAction] = &[
