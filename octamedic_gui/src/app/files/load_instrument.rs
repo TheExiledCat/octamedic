@@ -234,7 +234,7 @@ impl Fields<'_> {
 }
 
 fn note_rate(state: &AppState, note: u8) -> u32 {
-    return state.video().clock().paula_clock / note_period(note, 0, 0) as u32;
+    return note_period(note, 0, 0).frequency(&state.video().clock()) as u32;
 }
 
 fn rate_text(downsample: bool, target: u32, original: u32) -> String {

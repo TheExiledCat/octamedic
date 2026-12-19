@@ -9,6 +9,7 @@ use std::{
 use crate::{
     amiga::{clock::AmigaClock, filter::LedFilter},
     data::instrument::{OctamedicSample, SampleOctaves},
+    engine::period::Period,
 };
 
 // 4 tracks at full volume = full scale
@@ -65,7 +66,7 @@ impl PlayerMode {
 /// player.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaulaWrite {
-    Period(u16),
+    Period(Period),
     /// 0-64
     Volume(u8),
     /// `AUDxLC`/`AUDxLEN`, latched until DMA on or the current range ends. len is in bytes, not
@@ -151,7 +152,7 @@ struct Playing {
 
 #[derive(Default)]
 struct Channel {
-    period: u16,
+    period: Period,
     volume: u8,
     // next range, picked up when the current one ends
     latch: Option<SampleRange>,
@@ -343,10 +344,10 @@ impl PaulaRenderer {
     // bytes per output frame, None if the voice isn't making sound
     fn step(&self, voice: Option<usize>) -> Option<f64> {
         let channel = self.channels.get(voice?)?;
-        if channel.playing.is_none() || channel.period == 0 {
+        if channel.playing.is_none() || channel.period.0 == 0 {
             return None;
         }
-        let rate = self.clock.paula_clock as f64 / channel.period as f64;
+        let rate = channel.period.frequency(&self.clock);
         return Some(rate / self.sample_rate as f64);
     }
 
@@ -433,7 +434,7 @@ mod tests {
     fn play(renderer: &mut PaulaRenderer, first: PaulaWrite, period: u16, then: PaulaWrite) {
         renderer.write(0, PaulaWrite::DmaOff);
         renderer.write(0, first);
-        renderer.write(0, PaulaWrite::Period(period));
+        renderer.write(0, PaulaWrite::Period(Period(period)));
         renderer.write(0, PaulaWrite::Volume(64));
         renderer.write(0, PaulaWrite::DmaOn);
         renderer.write(0, then);
@@ -464,7 +465,7 @@ mod tests {
         let data = sample(vec![127; 4]);
         for channel in 0..4 {
             renderer.write(channel, range(&data, 0, 4));
-            renderer.write(channel, PaulaWrite::Period(5));
+            renderer.write(channel, PaulaWrite::Period(Period(5)));
             renderer.write(channel, PaulaWrite::Volume(64));
             renderer.write(channel, PaulaWrite::DmaOn);
             let mut out = vec![0.0; 2];
@@ -484,7 +485,7 @@ mod tests {
         let data = sample(vec![127; 4]);
         for channel in [0, 3] {
             renderer.write(channel, range(&data, 0, 4));
-            renderer.write(channel, PaulaWrite::Period(5));
+            renderer.write(channel, PaulaWrite::Period(Period(5)));
             renderer.write(channel, PaulaWrite::Volume(64));
             renderer.write(channel, PaulaWrite::DmaOn);
         }
@@ -614,7 +615,7 @@ mod tests {
         let data = sample(vec![127, -127, 127, -127]);
         play(&mut renderer, range(&data, 0, 4), 5, range(&data, 0, 4));
         render(&mut renderer, 1);
-        renderer.write(0, PaulaWrite::Period(10));
+        renderer.write(0, PaulaWrite::Period(Period(10)));
         assert_near(&render(&mut renderer, 2), &[-FULL, -FULL]);
     }
 
@@ -662,7 +663,7 @@ mod tests {
 
     fn start(renderer: &mut PaulaRenderer, channel: usize, data: &Arc<OctamedicSample>) {
         renderer.write(channel, range(data, 0, data.data.len()));
-        renderer.write(channel, PaulaWrite::Period(5));
+        renderer.write(channel, PaulaWrite::Period(Period(5)));
         renderer.write(channel, PaulaWrite::Volume(64));
         renderer.write(channel, PaulaWrite::DmaOn);
     }

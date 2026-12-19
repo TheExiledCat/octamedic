@@ -8,7 +8,7 @@ use mmd::mmd::module::SONG_TRACKS;
 
 use super::{
     handle::{EngineCommand, EngineStatus},
-    period::{LONGEST_PERIOD, SHORTEST_PERIOD, SampleNote, sample_note},
+    period::{Period, SampleNote, sample_note},
 };
 use crate::{
     amiga::{
@@ -815,7 +815,7 @@ impl OctamedicEngine {
         }
     }
 
-    fn set_period(&mut self, track: usize, period: u16) {
+    fn set_period(&mut self, track: usize, period: Period) {
         self.voices[track].period = Some(period);
         self.write(track, PaulaWrite::Period(period));
     }
@@ -827,8 +827,7 @@ impl OctamedicEngine {
         if change == 0 {
             return;
         }
-        let period = (period as i32 + change).clamp(SHORTEST_PERIOD as i32, LONGEST_PERIOD as i32);
-        self.set_period(track, period as u16);
+        self.set_period(track, period.slid_by(change).clamp_to_range());
     }
 
     // the hold running out ends the note, which a slide doesn't bring back
@@ -865,12 +864,7 @@ impl OctamedicEngine {
             return;
         };
         let speed = state.portamento_speed as u16;
-        let period = if period > target {
-            period.saturating_sub(speed).max(target)
-        } else {
-            period.saturating_add(speed).min(target)
-        };
-        self.set_period(track, period);
+        self.set_period(track, period.moved_toward(target, speed));
     }
 
     // also where a portamento on the following lines slides to
@@ -885,7 +879,7 @@ impl OctamedicEngine {
     }
 
     // the period the track's instrument plays the note at
-    fn note_period(&self, track: usize, note: u8) -> Option<u16> {
+    fn note_period(&self, track: usize, note: u8) -> Option<Period> {
         if note == 0 || note > MAX_NOTE {
             return None;
         }
@@ -1288,9 +1282,9 @@ struct Voice {
     // the instrument it was last started with, None for a preview
     instrument: Option<InstrumentId>,
     // None until a note has played
-    period: Option<u16>,
+    period: Option<Period>,
     // where a portamento slides to
-    target: Option<u16>,
+    target: Option<Period>,
     portamento_speed: u8,
     bender: u16,
 }
@@ -1382,7 +1376,7 @@ mod tests {
             command::{CommandId, SET_VOLUME},
             instrument::{InstrumentKind, SampleOctaves},
         },
-        engine::period::note_period,
+        engine::period::{Period, note_period},
     };
 
     const SAMPLE_RATE: u32 = 1000;
@@ -1740,7 +1734,7 @@ mod tests {
                 ..
             }
         )));
-        assert!(writes.contains(&PaulaWrite::Period(856)));
+        assert!(writes.contains(&PaulaWrite::Period(Period(856))));
     }
 
     #[test]
@@ -1755,7 +1749,7 @@ mod tests {
                 ..
             }
         )));
-        assert!(writes.contains(&PaulaWrite::Period(214)));
+        assert!(writes.contains(&PaulaWrite::Period(Period(214))));
     }
 
     #[test]
@@ -1772,7 +1766,7 @@ mod tests {
                     start: 0,
                     len: 4,
                 },
-                PaulaWrite::Period(428),
+                PaulaWrite::Period(Period(428)),
                 PaulaWrite::Volume(64),
                 PaulaWrite::DmaOn,
                 PaulaWrite::Sample {
@@ -1794,9 +1788,9 @@ mod tests {
                     _ => None,
                 })
         };
-        assert_eq!(period(1), Some(856));
-        assert_eq!(period(13), Some(428));
-        assert_eq!(period(25), Some(214));
+        assert_eq!(period(1), Some(Period(856)));
+        assert_eq!(period(13), Some(Period(428)));
+        assert_eq!(period(25), Some(Period(214)));
     }
 
     #[test]
@@ -1858,14 +1852,14 @@ mod tests {
     fn finetune() {
         let mut tuned = instrument();
         tuned.finetune = -8;
-        let periods: Vec<u16> = note_writes(tuned, 13)
+        let periods: Vec<Period> = note_writes(tuned, 13)
             .into_iter()
             .filter_map(|write| match write {
                 PaulaWrite::Period(period) => Some(period),
                 _ => None,
             })
             .collect();
-        assert_eq!(periods, vec![453]);
+        assert_eq!(periods, vec![Period(453)]);
     }
 
     #[test]
@@ -3066,7 +3060,7 @@ mod tests {
             .map(|writes| {
                 for write in writes {
                     if let PaulaWrite::Period(written) = write {
-                        period = *written;
+                        period = written.0;
                     }
                 }
                 period
@@ -3330,7 +3324,7 @@ mod tests {
         let ticks = sampled_ticks(|_| {}, &lines, 2, 6);
         assert_eq!(periods(&ticks), [428, 428, 214, 214, 214, 214]);
         for writes in &ticks[2..4] {
-            assert_eq!(writes, &[PaulaWrite::Period(214)][..writes.len()]);
+            assert_eq!(writes, &[PaulaWrite::Period(Period(214))][..writes.len()]);
         }
     }
 

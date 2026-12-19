@@ -11,7 +11,7 @@ use octamedic_core::{
         },
         note::OctamedicNote,
     },
-    engine::period::{nearest_period_note, note_period, period_note},
+    engine::period::{Period, nearest_period_note, note_period, period_note},
     input::eight_bit,
 };
 use rustuition::{
@@ -121,7 +121,7 @@ const NOTE_BOXES: [Rect; 2] = [on_row(0, 598, 32), on_row(1, 598, 32)];
 const PLAY_DISPLAY: &str = "PLAY DISPLAY";
 const PLAY_RANGE: &str = "PLAY RANGE";
 // C-2
-const DEFAULT_PERIOD: u16 = 428;
+const DEFAULT_PERIOD: Period = Period(428);
 const CHANGE_RATE: &str = "CHANGE RATE";
 const LOOP_ON: &str = "LOOP ON";
 // which of the loop's ends the arrows move
@@ -603,7 +603,7 @@ pub struct SampleEditor {
     mouse: WaveformMouse,
     selected_loop_end: LoopEnd,
     // PITCH, the period the sample sounds right at, and DEST, the one CHANGE RATE moves it to
-    periods: [u16; 2],
+    periods: [Period; 2],
     // a note box was clicked, and the next note key sets its period
     picking_note: Option<usize>,
     // what LOOP ON last turned off, to put back when it's turned on again, as long as the sample
@@ -949,7 +949,7 @@ impl SampleEditor {
             return;
         }
         let [pitch, _] = self.periods;
-        let rate = state.video().clock().paula_clock / u32::from(pitch.max(1));
+        let rate = pitch.frequency(&state.video().clock()) as u32;
         state.start_recording(rate, length);
     }
 
@@ -958,7 +958,7 @@ impl SampleEditor {
             let textbox = &mut self.boxes[index].0;
             let typed = typed_number(textbox).and_then(|typed| u16::try_from(typed).ok());
             if let Some(typed) = typed.filter(|&typed| typed > 0) {
-                *period = typed;
+                *period = Period(typed);
             }
             if !textbox.is_focused() {
                 textbox.set_text(period.to_string());
@@ -976,7 +976,7 @@ impl SampleEditor {
         }
         let [pitch, dest] = self.periods;
         let resample = [
-            (self.clicked(CHANGE_RATE), (pitch, dest)),
+            (self.clicked(CHANGE_RATE), (pitch.0, dest.0)),
             (self.picture_clicked(4), (2, 1)),
             (self.picture_clicked(5), (1, 2)),
         ];
@@ -2248,7 +2248,7 @@ mod tests {
         with_loop(&mut state, (0..100).collect(), Some((40, 80)));
         let (mut editor, _) = drawn_editor(&mut state);
         type_into(&mut editor, &mut state, DEST_BOX, "214");
-        assert_eq!(editor.periods, [428, 214]);
+        assert_eq!(editor.periods, [Period(428), Period(214)]);
         click(&mut editor, &mut state, CHANGE_RATE);
         let sample = active_sample(&state).unwrap();
         assert_eq!(sample.data.len(), 50);
@@ -2282,7 +2282,7 @@ mod tests {
         // T is G on the top row, an octave above the bottom row's
         assert!(editor.handle_event(&mut state, &Event::text('t')));
         editor.update(&mut state);
-        assert_eq!(editor.periods[1], 285);
+        assert_eq!(editor.periods[1], Period(285));
         assert!(!editor.note_boxes[1].0.is_toggled());
     }
 }
