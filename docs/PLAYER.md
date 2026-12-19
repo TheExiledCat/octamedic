@@ -201,6 +201,9 @@ tempo change from the panel replaces it.
 nothing. On a MIDI instrument 0D sends channel pressure instead, 00 to 7F, on the instrument's
 channel.
 
+0FF8 turns the low-pass filter off. Like 09 it changes the engine only, so the FILTER button in
+the play panel keeps showing the song's setting.
+
 ## Not done yet
 
 - Effects without an action in the tables.

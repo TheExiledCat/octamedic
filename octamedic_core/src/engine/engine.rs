@@ -781,6 +781,11 @@ impl OctamedicEngine {
                     self.tempo.ticks_per_line = argument;
                 }
             }
+            SampledAction::FilterOff => {
+                if first {
+                    self.renderer.set_filter(false);
+                }
+            }
             SampledAction::VolumeSlide => {
                 if !first {
                     self.slide_volume(track, argument);
@@ -1523,11 +1528,16 @@ mod tests {
     #[derive(Clone, Default)]
     struct Recorder {
         writes: Arc<Mutex<Vec<(usize, PaulaWrite)>>>,
+        filters: Arc<Mutex<Vec<bool>>>,
     }
 
     impl Renderer for Recorder {
         fn write(&mut self, channel: usize, write: PaulaWrite) {
             self.writes.lock().unwrap().push((channel, write));
+        }
+
+        fn set_filter(&mut self, on: bool) {
+            self.filters.lock().unwrap().push(on);
         }
 
         fn render(&mut self, _out: &mut [f32], _channels: usize) {}
@@ -3273,6 +3283,23 @@ mod tests {
         assert!(ticks[1].is_empty());
         let ticks = midi_ticks(&[(0, 13, 0x0D, 0xFF)], 1, 1);
         assert_eq!(ticks[0][1], [0xD0, 0x7F]);
+    }
+
+    // every filter setting the engine made, after the song's own
+    fn filter_settings(lines: &[EffectLine], start_on: bool) -> Vec<bool> {
+        let (mut engine, commands, recorder) = recording_engine();
+        commands.send(EngineCommand::SetFilter(start_on)).unwrap();
+        start_lines(&commands, lines, 3);
+        for _ in 0..6 {
+            run(&mut engine, 100);
+        }
+        let settings = recorder.filters.lock().unwrap().clone();
+        return settings;
+    }
+
+    #[test]
+    fn filter_off_turns_the_filter_off_once() {
+        assert_eq!(filter_settings(&[(0, 0, 0x0F, 0xF8)], true), [true, false]);
     }
 
     #[test]

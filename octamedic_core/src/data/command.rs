@@ -25,6 +25,7 @@ pub enum SampledAction {
     Portamento,
     SecondaryTempo,
     VolumeSlide,
+    FilterOff,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -515,7 +516,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
             "Filter off",
             Fixed("F8"),
             "Turns the low-pass filter off.",
-            None,
+            Some(S::FilterOff),
         ),
         None,
     ),
@@ -625,6 +626,7 @@ mod tests {
         S::Portamento,
         S::SecondaryTempo,
         S::VolumeSlide,
+        S::FilterOff,
     ];
 
     const MIDI_ACTIONS: &[MidiAction] = &[
