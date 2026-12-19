@@ -786,6 +786,11 @@ impl OctamedicEngine {
                     self.renderer.set_filter(false);
                 }
             }
+            SampledAction::FilterOn => {
+                if first {
+                    self.renderer.set_filter(true);
+                }
+            }
             SampledAction::VolumeSlide => {
                 if !first {
                     self.slide_volume(track, argument);
@@ -3300,6 +3305,11 @@ mod tests {
     #[test]
     fn filter_off_turns_the_filter_off_once() {
         assert_eq!(filter_settings(&[(0, 0, 0x0F, 0xF8)], true), [true, false]);
+    }
+
+    #[test]
+    fn filter_on_turns_the_filter_on_once() {
+        assert_eq!(filter_settings(&[(0, 0, 0x0F, 0xF9)], false), [false, true]);
     }
 
     #[test]
