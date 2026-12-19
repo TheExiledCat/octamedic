@@ -179,7 +179,6 @@ same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument`
 
 Where this differs from the manual or isn't in it:
 
-- STS, which skips the first tick, isn't supported, so effects always run on it too.
 - 09 and 0FF8/0FF9 change the engine only. The tempo and FILTER button in the play panel keep
   showing the song's settings.
 - The target period of 03 and 0FFD is worked out like a normal note with the track's instrument,
@@ -191,6 +190,7 @@ Where this differs from the manual or isn't in it:
 ## Not done yet
 
 - Effects marked `not implemented` in the tables.
+- STS, the switch that skips effects on a line's first tick. Effects always run on it for now.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
 - Synth instruments. MIDI instruments send their notes, with start, continue, stop and the clock

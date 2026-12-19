@@ -753,7 +753,7 @@ impl OctamedicEngine {
         }
     }
 
-    // after the line's note, so they act on it. STS, which skips the first tick, isn't supported
+    // after the line's note, so they act on it. STS (skip the first tick) isn't here yet
     fn run_effects(&mut self, track: usize, tick: u32) {
         let line = self.line_effects[track];
         if tick == 0 {
