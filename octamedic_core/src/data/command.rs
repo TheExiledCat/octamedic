@@ -23,6 +23,7 @@ pub enum SampledAction {
     SlideUp,
     SlideDown,
     Portamento,
+    SecondaryTempo,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -238,7 +239,7 @@ pub const EFFECTS: &[EffectInfo] = &[
             "Secondary tempo",
             Xx,
             "Sets the ticks per line, 01 to 20.",
-            None,
+            Some(S::SecondaryTempo),
         ),
         None,
     ),
@@ -615,8 +616,13 @@ pub fn actions(id: u8, argument: u8) -> (Option<SampledAction>, Option<MidiActio
 mod tests {
     use super::*;
 
-    const SAMPLED_ACTIONS: &[SampledAction] =
-        &[S::SetVolume, S::SlideUp, S::SlideDown, S::Portamento];
+    const SAMPLED_ACTIONS: &[SampledAction] = &[
+        S::SetVolume,
+        S::SlideUp,
+        S::SlideDown,
+        S::Portamento,
+        S::SecondaryTempo,
+    ];
 
     const MIDI_ACTIONS: &[MidiAction] = &[M::SetVelocity, M::BenderUp, M::BenderDown, M::SetBender];
 

@@ -192,6 +192,10 @@ happens before the track has played a note, and a new note drops the target. On 
 03 is the absolute pitch bender instead, signed, 80 lowest, 00 centre and 7F highest, sent on the
 line's first tick, and the line's note plays as usual.
 
+09 sets the ticks per line, from 01 to 20 in hex, and ignores other values. It changes the engine's
+tempo only. The tempo shown in the play panel is the song's and doesn't follow it, and the next
+tempo change from the panel replaces it.
+
 ## Not done yet
 
 - Effects without an action in the tables.

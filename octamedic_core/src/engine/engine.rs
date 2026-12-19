@@ -776,6 +776,11 @@ impl OctamedicEngine {
                     self.slide_period(track, argument as i32);
                 }
             }
+            SampledAction::SecondaryTempo => {
+                if first && (1..=MAX_SECONDARY_TEMPO).contains(&argument) {
+                    self.tempo.ticks_per_line = argument;
+                }
+            }
             SampledAction::Portamento => {
                 if first {
                     self.set_portamento(track, argument, note);
@@ -1188,6 +1193,7 @@ impl OctamedicEngine {
     }
 }
 
+const MAX_SECONDARY_TEMPO: u8 = 0x20;
 const MIN_SLIDE_PERIOD: i32 = 113;
 const MAX_SLIDE_PERIOD: i32 = 856;
 const BENDER_CENTRE: u16 = 0x2000;
@@ -3163,6 +3169,25 @@ mod tests {
         assert_eq!(value(0x40)[1], [0xE0, 0x1F, 0x60]);
         assert_eq!(value(0xFF)[1], [0xE0, 0x40, 0x3F]);
         assert_eq!(value(0x80)[1], [0xE0, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn secondary_tempo_sets_the_ticks_per_line() {
+        let lines = [(0, 0, 0x09, 0x03), (1, 13, 0, 0)];
+        let ticks = sampled_ticks(|_| {}, &lines, 6, 6);
+        assert_eq!(periods(&ticks), [0, 0, 0, 428, 428, 428]);
+        let lines = [(0, 0, 0x09, 0x01), (1, 13, 0, 0)];
+        let ticks = sampled_ticks(|_| {}, &lines, 6, 3);
+        assert_eq!(periods(&ticks), [0, 428, 428]);
+    }
+
+    #[test]
+    fn secondary_tempo_outside_01_to_20_is_ignored() {
+        for argument in [0x00, 0x21, 0xFF] {
+            let lines = [(0, 0, 0x09, argument), (1, 13, 0, 0)];
+            let ticks = sampled_ticks(|_| {}, &lines, 4, 5);
+            assert_eq!(periods(&ticks), [0, 0, 0, 0, 428]);
+        }
     }
 
     #[test]
