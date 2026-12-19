@@ -18,10 +18,14 @@ pub enum Argument {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SampledAction {}
+pub enum SampledAction {
+    SetVolume,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MidiAction {}
+pub enum MidiAction {
+    SetVelocity,
+}
 
 /// A command for one kind of track. `action` is None for a command that is documented but not
 /// played yet.
@@ -93,6 +97,8 @@ const fn misc(
 }
 
 use Argument::{Fixed, Xx, Xy};
+use MidiAction as M;
+use SampledAction as S;
 
 pub const EFFECTS: &[EffectInfo] = &[
     info(
@@ -256,13 +262,13 @@ pub const EFFECTS: &[EffectInfo] = &[
             "Set volume",
             Xx,
             "Sets the track's volume, read as hex or decimal by the song's setting.",
-            None,
+            Some(S::SetVolume),
         ),
         effect(
             "Note velocity",
             Xx,
             "On a note's line, sets the velocity, with the volume's 0 to 64 scaled to 0 to 127.",
-            None,
+            Some(M::SetVelocity),
         ),
     ),
     info(
@@ -603,9 +609,9 @@ pub fn actions(id: u8, argument: u8) -> (Option<SampledAction>, Option<MidiActio
 mod tests {
     use super::*;
 
-    const SAMPLED_ACTIONS: &[SampledAction] = &[];
+    const SAMPLED_ACTIONS: &[SampledAction] = &[S::SetVolume];
 
-    const MIDI_ACTIONS: &[MidiAction] = &[];
+    const MIDI_ACTIONS: &[MidiAction] = &[M::SetVelocity];
 
     fn sampled_effects() -> Vec<Effect<SampledAction>> {
         let from_effects = EFFECTS.iter().filter_map(|info| info.sampled);

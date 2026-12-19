@@ -16,7 +16,7 @@ use crate::{
         paula::{PaulaRenderer, PaulaWrite, PlayerMode, Renderer, SILENCE},
     },
     data::{
-        command::{MidiAction, SET_VOLUME, SampledAction, actions},
+        command::{MidiAction, SampledAction, actions},
         instrument::{InstrumentId, MAX_INSTRUMENT_VOLUME, OctamedicInstrument, OctamedicSample},
         note::OctamedicNote,
         pattern::{MAX_TRACKS, OctamedicPattern, OctamedicPatternTrack, PatternId},
@@ -715,14 +715,13 @@ impl OctamedicEngine {
             let mut triggered = false;
             if line.note.value != 0 {
                 let mut start = NoteOn::new(line.note, instrument);
-                if line.command_id.0 == SET_VOLUME {
+                if sampled == Some(SampledAction::SetVolume) {
                     start.volume = Some(volume_from_argument(line.command_value, self.volumes_hex));
                 }
                 triggered = self.note_on(track, start);
             } else if let Some(id) = instrument {
                 self.hold_symbol(track, id);
             }
-            self.apply_effects(track, line);
             self.run_effects(track, 0);
             // after the effects, so the meter shows a volume command on the note's line
             if triggered {
@@ -733,12 +732,6 @@ impl OctamedicEngine {
     }
 
     // after the line's note, so they act on it
-    fn apply_effects(&mut self, track: usize, cell: OctamedicPatternTrack) {
-        if cell.command_id.0 == SET_VOLUME {
-            self.set_volume(track, cell.command_value);
-        }
-    }
-
     fn run_effects(&mut self, track: usize, tick: u32) {
         let ActiveEffect {
             sampled,
@@ -753,12 +746,21 @@ impl OctamedicEngine {
         }
     }
 
-    fn run_sampled(&mut self, _track: usize, action: SampledAction, _argument: u8, _tick: u32) {
-        match action {}
+    fn run_sampled(&mut self, track: usize, action: SampledAction, argument: u8, tick: u32) {
+        let first = tick == 0;
+        match action {
+            SampledAction::SetVolume => {
+                if first {
+                    self.set_volume(track, argument);
+                }
+            }
+        }
     }
 
     fn run_midi(&mut self, _track: usize, action: MidiAction, _argument: u8, _tick: u32) {
-        match action {}
+        match action {
+            MidiAction::SetVelocity => {}
+        }
     }
 
     // lasts until the track's next note with an instrument number or -|-, or stop. once a hold
@@ -1133,7 +1135,7 @@ mod tests {
     use super::*;
     use crate::{
         data::{
-            command::CommandId,
+            command::{CommandId, SET_VOLUME},
             instrument::{InstrumentKind, SampleOctaves},
         },
         engine::period::note_period,
