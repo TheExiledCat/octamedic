@@ -177,6 +177,11 @@ differently. With Shift held, every volume command in the song is rewritten as w
 same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument` and
 `volume_argument` in `data/volume.rs` go between the two.
 
+01 lowers the track's period by xx on every tick of the line but the first, down to 113, which
+raises the pitch. 00 does nothing. On a MIDI instrument it raises the pitch bender by 8 times xx a
+tick instead, up to the 14 bit maximum, and sends it on the instrument's channel. A new note doesn't
+reset the bender, 01 with 00 on a line's first tick does.
+
 ## Not done yet
 
 - Effects without an action in the tables.
