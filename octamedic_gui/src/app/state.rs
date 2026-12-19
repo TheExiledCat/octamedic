@@ -65,7 +65,7 @@ pub const MAX_INSTRUMENT: u8 = MAX_INSTRUMENTS as u8;
 // the keyboard's bottom row. F1 to F5 only go up to 5, the status bar's octaves box to 9
 pub const MAX_OCTAVE: u8 = 9;
 // the most SPC's box takes, from the manual
-pub const MAX_LINE_ADD: u8 = 16;
+pub const MAX_SPACE_VALUE: u8 = 16;
 
 const SEMITONES: u8 = SEMITONES_PER_OCTAVE;
 
@@ -218,10 +218,10 @@ pub struct AppState {
     pub active_sequence_index: usize,
     pub active_instrument: InstrumentId,
     pub current_octave: u8,
-    // how far note entry and the arrows move while SP is on, never 0
-    pub line_add: u8,
-    // SP: move by the line add instead of a line at a time
-    pub spacing: bool,
+    // how far note entry moves, and the multiple the up and down arrows snap to, while SP is on. can be 0, read it with used_space_value
+    pub space_value: u8,
+    // SP: note entry adds the space value, the arrows snap to its multiples
+    pub space_enabled: bool,
     // the keypad edits the play sequence without Ctrl while it's on
     pub caps_lock: bool,
     // Amiga+I asked for the instrument name box
@@ -377,8 +377,8 @@ impl AppState {
             active_sequence_index: 0,
             active_instrument: InstrumentId(1),
             current_octave: 1,
-            line_add: 2,
-            spacing: false,
+            space_value: 2,
+            space_enabled: false,
             caps_lock: false,
             name_edit_request: None,
             recording: false,
@@ -1464,18 +1464,22 @@ impl AppState {
     }
 
     pub fn line_step(&self) -> usize {
-        if self.spacing {
-            return self.line_add.max(1) as usize;
+        if self.space_enabled {
+            return self.used_space_value();
         }
         return 1;
     }
 
-    pub fn increase_line_add(&mut self) {
-        self.line_add = (self.line_add + 1).min(MAX_LINE_ADD);
+    pub fn used_space_value(&self) -> usize {
+        return self.space_value.max(1) as usize;
     }
 
-    pub fn decrease_line_add(&mut self) {
-        self.line_add = self.line_add.saturating_sub(1).max(1);
+    pub fn increase_space_value(&mut self) {
+        self.space_value = (self.space_value + 1).min(MAX_SPACE_VALUE);
+    }
+
+    pub fn decrease_space_value(&mut self) {
+        self.space_value = self.space_value.saturating_sub(1);
     }
 
     // both stop at the ends, like OctaMED, rather than making a block

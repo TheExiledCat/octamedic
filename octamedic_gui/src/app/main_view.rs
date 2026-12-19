@@ -553,14 +553,14 @@ mod tests {
     fn ctrl_a_switches_the_auto_advance() {
         let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
         let mut view = MainView::new();
-        let before = state.spacing;
+        let before = state.space_enabled;
         let event = Event::Key {
             key: KeyCode::A,
             mods: KeyMods::CTRL,
             repeat: false,
         };
         assert!(view.handle_event(&mut state, &event));
-        assert_ne!(state.spacing, before);
+        assert_ne!(state.space_enabled, before);
     }
 
     #[test]

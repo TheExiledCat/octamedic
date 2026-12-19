@@ -540,12 +540,14 @@ impl KeyActions for BlockEditor {
         let (lines, tracks) = state.active_pattern().map_or((0, 0), |pattern| {
             (pattern.line_count(), pattern.track_count())
         });
-        let step = state.line_step() as isize;
+        let (snap, step) = (state.space_enabled, state.used_space_value());
         let line_before = state.cursor.line;
         let cursor = &mut state.cursor;
         match action {
-            Up => cursor.move_lines(-step, lines),
-            Down => cursor.move_lines(step, lines),
+            Up if snap => cursor.snap_lines(false, step, lines),
+            Down if snap => cursor.snap_lines(true, step, lines),
+            Up => cursor.move_lines(-1, lines),
+            Down => cursor.move_lines(1, lines),
             Left => cursor.move_columns(-1, tracks),
             Right => cursor.move_columns(1, tracks),
             FirstLine => cursor.set_line(0, lines),
@@ -871,7 +873,7 @@ impl Layout {
     }
 }
 
-// in edit mode a note key also writes the note and moves down by the line add, and so does a
+// in edit mode a note key also writes the note and moves down by the space value, and so does a
 // digit in the instrument, command and value columns
 fn enter_key(state: &mut AppState, key: char) -> bool {
     let cursor = state.cursor;
@@ -917,7 +919,7 @@ fn type_chord_key(state: &mut AppState, key: char, repeat: bool) -> bool {
 }
 
 // Del clears the note and instrument, on the instrument column just the instrument and on a
-// command column just that digit; with shift the whole cell. Then down by the line add, like
+// command column just that digit; with shift the whole cell. Then down by the space value, like
 // entering something
 fn delete(state: &mut AppState, whole_cell: bool) {
     let cursor = state.cursor;
@@ -1553,21 +1555,24 @@ mod tests {
     }
 
     #[test]
-    fn spacing_moves_by_the_line_add() {
+    fn space_moves_by_the_space_value() {
         let (mut editor, mut state) = (BlockEditor::new(), state());
-        state.line_add = 4;
+        state.space_value = 4;
         press(&mut editor, &mut state, KeyCode::Down, KeyMods::NONE);
         assert_eq!(state.cursor.line, 1);
-        state.spacing = true;
+        state.space_enabled = true;
         press(&mut editor, &mut state, KeyCode::Down, KeyMods::NONE);
-        assert_eq!(state.cursor.line, 5);
+        assert_eq!(state.cursor.line, 4);
+        press(&mut editor, &mut state, KeyCode::Down, KeyMods::NONE);
+        assert_eq!(state.cursor.line, 8);
         press(&mut editor, &mut state, KeyCode::Up, KeyMods::NONE);
-        assert_eq!(state.cursor.line, 1);
+        assert_eq!(state.cursor.line, 4);
+        state.cursor.line = 1;
         state.cursor.edit_mode = true;
         editor.handle_event(&mut state, &Event::text('z'));
         assert_eq!(state.cursor.line, 5);
         // never 0, even if it's been set that way
-        state.line_add = 0;
+        state.space_value = 0;
         assert_eq!(state.line_step(), 1);
     }
 
@@ -1577,8 +1582,8 @@ mod tests {
         assert!(editor.handle_event(&mut state, &Event::text('z')));
         assert!(state.is_saved());
         state.cursor.edit_mode = true;
-        state.line_add = 2;
-        state.spacing = true;
+        state.space_value = 2;
+        state.space_enabled = true;
         assert!(editor.handle_event(&mut state, &Event::text('z')));
         let cell = *state.active_pattern().unwrap().track(0, 0).unwrap();
         // z is C on the bottom row, octave 1 to start with

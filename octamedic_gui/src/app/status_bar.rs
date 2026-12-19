@@ -192,7 +192,7 @@ impl StatusBar {
         boxes[NEXT_SONG] = Button::new(Triangle::arrow(Direction::Right)).enabled(false);
         boxes[SONG] = Button::new("").align(Align::Right).font(fonts::READOUT);
         boxes[EDIT] = flag("E", 3).on_click(|state, _| state.cursor.edit_mode.flip());
-        boxes[SP] = flag("SP", 2).on_click(|state, _| state.spacing.flip());
+        boxes[SP] = flag("SP", 2).on_click(|state, _| state.space_enabled.flip());
         boxes[CHRD] = flag("CHRD", 2).on_click(|state, _| state.chord_mode.flip());
         boxes[INSTRUMENT] = Button::new("")
             .align(Align::Left)
@@ -376,7 +376,7 @@ impl Gadget<AppState, Event> for StatusBar {
         }
 
         self.boxes[EDIT].set_toggled(state.cursor.edit_mode);
-        self.boxes[SP].set_toggled(state.spacing);
+        self.boxes[SP].set_toggled(state.space_enabled);
         self.boxes[CHRD].set_toggled(state.chord_mode);
         for (track, button) in self.mutes.cells_mut().iter_mut().enumerate() {
             button.set_toggled(!state.is_track_muted(track));
@@ -495,7 +495,7 @@ impl KeyActions for StatusBar {
             StatusBarAction::PrevInstrument => {
                 state.prev_instrument();
             }
-            StatusBarAction::ToggleSpacing => state.spacing.flip(),
+            StatusBarAction::ToggleSpacing => state.space_enabled.flip(),
             StatusBarAction::MoveInstrument(delta) => {
                 state.move_instrument(delta);
             }
@@ -525,7 +525,7 @@ impl KeyActions for StatusBar {
         return match action {
             StatusBarAction::NextInstrument => "Next instrument",
             StatusBarAction::PrevInstrument => "Previous instrument",
-            StatusBarAction::ToggleSpacing => "Spacing (SP): move by the line add",
+            StatusBarAction::ToggleSpacing => "Spacing (SP): move by the space value",
             StatusBarAction::MoveInstrument(delta) if delta < 0 => "Earlier in the instrument list",
             StatusBarAction::MoveInstrument(_) => "Later in the instrument list",
             StatusBarAction::FirstInstrument => "First instrument",
@@ -600,7 +600,7 @@ mod tests {
         };
         status.handle_event(&mut state, &press);
         status.update(&mut state);
-        assert!(state.spacing && status.boxes[SP].is_toggled());
+        assert!(state.space_enabled && status.boxes[SP].is_toggled());
     }
 
     #[test]

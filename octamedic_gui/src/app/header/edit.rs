@@ -13,7 +13,7 @@ use crate::{
             range,
         },
         keypad::KeypadMap,
-        state::{AppState, MAX_LINE_ADD, MAX_OCTAVE, SELECTABLE_TRACKS},
+        state::{AppState, MAX_OCTAVE, MAX_SPACE_VALUE, SELECTABLE_TRACKS},
     },
     framework::{
         event::Event,
@@ -29,8 +29,8 @@ const SPACE_DEL: Rect = Rect::new(368, 11, 80, 10);
 const EDIT_ON_RING: Rect = Rect::new(368, 21, 80, 12);
 const EDIT_ON: Rect = Rect::new(370, 22, 76, 10);
 const SPC: Rect = Rect::new(368, 33, 44, 12);
-const LINE_ADD: Rect = Rect::new(412, 33, 36, 12);
-const LINE_ADD_DIGITS: usize = 2;
+const SPACE_VALUE: Rect = Rect::new(412, 33, 36, 12);
+const SPACE_VALUE_DIGITS: usize = 2;
 
 const OCTAVE_FIRST: Rect = Rect::new(58, 22, 17, 12);
 
@@ -179,7 +179,7 @@ pub struct Edit {
     space_del: Button,
     edit_on: Button,
     spc: Button,
-    line_add: Textbox,
+    space_value: Textbox,
     octaves: [Button; MAX_OCTAVE as usize],
     speaker: Button,
     note_advances: [Button; 4],
@@ -216,13 +216,13 @@ impl Edit {
             )),
             edit_on: Button::new(placed_at(fonts::BIG, 2, &[(8, "EDIT ON")])),
             spc: Button::new(placed(fonts::BIG, &[(8, "SPC")])),
-            line_add: widgets::textbox()
+            space_value: widgets::textbox()
                 .font(fonts::INTERFACE)
                 .padding(0)
-                .max_length(LINE_ADD_DIGITS)
+                .max_length(SPACE_VALUE_DIGITS)
                 .on_update(|state, typed| {
                     if let Ok(add) = typed.parse::<u8>() {
-                        state.line_add = add.clamp(1, MAX_LINE_ADD);
+                        state.space_value = add.min(MAX_SPACE_VALUE);
                     }
                 }),
             octaves: OCTAVE_LABELS.map(|digit| Button::new(placed(fonts::BIG, digit))),
@@ -288,7 +288,7 @@ impl Edit {
         let switches = [
             (&mut self.space_del, &mut state.space_deletes),
             (&mut self.edit_on, &mut state.cursor.edit_mode),
-            (&mut self.spc, &mut state.spacing),
+            (&mut self.spc, &mut state.space_enabled),
             (&mut self.speaker, &mut state.play_on_move),
         ];
         for (button, on) in switches {
@@ -297,8 +297,8 @@ impl Edit {
             }
             button.set_toggled(*on);
         }
-        if !self.line_add.is_focused() {
-            self.line_add.set_text(state.line_add.to_string());
+        if !self.space_value.is_focused() {
+            self.space_value.set_text(state.space_value.to_string());
         }
     }
 
@@ -381,7 +381,7 @@ impl Default for Edit {
 
 impl Gadget<AppState, Event> for Edit {
     fn update(&mut self, state: &mut AppState) {
-        state.typing |= self.line_add.is_focused();
+        state.typing |= self.space_value.is_focused();
         self.update_tracks(state);
         self.update_keypad(state);
         self.update_switches(state);
@@ -390,7 +390,7 @@ impl Gadget<AppState, Event> for Edit {
     }
 
     fn handle_event(&mut self, state: &mut AppState, event: &Event) -> bool {
-        let typed = self.line_add.handle_event(state, event);
+        let typed = self.space_value.handle_event(state, event);
         return typed
             || self
                 .buttons()
@@ -419,7 +419,8 @@ impl Gadget<AppState, Event> for Edit {
         for (button, rect) in self.buttons() {
             button.render(state, rect.within(area), painter);
         }
-        self.line_add.render(state, LINE_ADD.within(area), painter);
+        self.space_value
+            .render(state, SPACE_VALUE.within(area), painter);
     }
 }
 
@@ -511,15 +512,15 @@ mod tests {
     }
 
     #[test]
-    fn switches_and_the_line_add() {
+    fn switches_and_the_space_value() {
         let (mut panel, mut state) = setup();
         for rect in [EDIT_ON, SPC, SPACE_DEL] {
             click(&mut panel, &mut state, rect);
         }
-        assert!(state.cursor.edit_mode && state.spacing && state.space_deletes);
+        assert!(state.cursor.edit_mode && state.space_enabled && state.space_deletes);
         assert!(panel.edit_on.is_toggled());
-        let end_of_line_add = Rect::new(LINE_ADD.right() - 6, LINE_ADD.y, 4, 4);
-        click(&mut panel, &mut state, end_of_line_add);
+        let end_of_space_value = Rect::new(SPACE_VALUE.right() - 6, SPACE_VALUE.y, 4, 4);
+        click(&mut panel, &mut state, end_of_space_value);
         let event = Event::Key {
             key: crate::framework::keys::KeyCode::Back,
             mods: crate::framework::keys::KeyMods::NONE,
@@ -527,13 +528,13 @@ mod tests {
         };
         panel.handle_event(&mut state, &event);
         panel.handle_event(&mut state, &Event::text('5'));
-        assert_eq!(state.line_add, 5);
+        assert_eq!(state.space_value, 5);
     }
 
     #[test]
-    fn a_focused_line_add_counts_as_typing() {
+    fn a_focused_space_value_counts_as_typing() {
         let (mut panel, mut state) = setup();
-        click(&mut panel, &mut state, LINE_ADD);
+        click(&mut panel, &mut state, SPACE_VALUE);
         state.typing = false;
         panel.update(&mut state);
         assert!(state.typing);

@@ -17,6 +17,26 @@ impl EditCursor {
         }
     }
 
+    pub fn snap_lines(&mut self, down: bool, step: usize, lines: usize) {
+        if lines == 0 {
+            return;
+        }
+        let step = step.max(1);
+        let last = (lines - 1) / step * step;
+        self.line = if down {
+            let next = (self.line / step + 1) * step;
+            if next >= lines { 0 } else { next }
+        } else if self.line % step == 0 {
+            if self.line == 0 {
+                last
+            } else {
+                self.line - step
+            }
+        } else {
+            self.line / step * step
+        };
+    }
+
     pub fn set_line(&mut self, line: usize, lines: usize) {
         self.line = line.min(lines.saturating_sub(1));
     }
@@ -58,6 +78,31 @@ mod tests {
             column,
             edit_mode: false,
         };
+    }
+
+    #[test]
+    fn snapping_goes_to_the_next_multiple() {
+        let mut cursor = at(5, 0, 0);
+        cursor.snap_lines(true, 4, 64);
+        assert_eq!(cursor.line, 8);
+        cursor.snap_lines(true, 4, 64);
+        assert_eq!(cursor.line, 12);
+        cursor.snap_lines(false, 4, 64);
+        assert_eq!(cursor.line, 8);
+        cursor.line = 5;
+        cursor.snap_lines(false, 4, 64);
+        assert_eq!(cursor.line, 4);
+    }
+
+    #[test]
+    fn snapping_wraps_at_the_ends() {
+        let mut cursor = at(0, 0, 0);
+        cursor.snap_lines(false, 4, 10);
+        assert_eq!(cursor.line, 8);
+        cursor.snap_lines(true, 4, 10);
+        assert_eq!(cursor.line, 0);
+        cursor.snap_lines(true, 0, 10);
+        assert_eq!(cursor.line, 1);
     }
 
     #[test]
