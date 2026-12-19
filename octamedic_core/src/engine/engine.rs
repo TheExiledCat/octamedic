@@ -713,6 +713,7 @@ impl OctamedicEngine {
                 sampled,
                 midi,
                 argument: line.command_value,
+                note: line.note.value,
             };
             let mut triggered = false;
             if line.note.value != 0 {
@@ -720,6 +721,7 @@ impl OctamedicEngine {
                 if sampled == Some(SampledAction::SetVolume) {
                     start.volume = Some(volume_from_argument(line.command_value, self.volumes_hex));
                 }
+                start.plays_sample = sampled != Some(SampledAction::Portamento);
                 triggered = self.note_on(track, start);
             } else if let Some(id) = instrument {
                 self.hold_symbol(track, id);
@@ -739,16 +741,24 @@ impl OctamedicEngine {
             sampled,
             midi,
             argument,
+            note,
         } = self.active_effects[track];
         if let Some(action) = sampled {
-            self.run_sampled(track, action, argument, tick);
+            self.run_sampled(track, action, argument, note, tick);
         }
         if let Some(action) = midi {
             self.run_midi(track, action, argument, tick);
         }
     }
 
-    fn run_sampled(&mut self, track: usize, action: SampledAction, argument: u8, tick: u32) {
+    fn run_sampled(
+        &mut self,
+        track: usize,
+        action: SampledAction,
+        argument: u8,
+        note: u8,
+        tick: u32,
+    ) {
         let first = tick == 0;
         match action {
             SampledAction::SetVolume => {
@@ -766,6 +776,13 @@ impl OctamedicEngine {
                     self.slide_period(track, argument as i32);
                 }
             }
+            SampledAction::Portamento => {
+                if first {
+                    self.set_portamento(track, argument, note);
+                } else {
+                    self.slide_to_target(track);
+                }
+            }
         }
     }
 
@@ -774,6 +791,11 @@ impl OctamedicEngine {
             MidiAction::SetVelocity => {}
             MidiAction::BenderUp => self.bend(track, argument, tick, true),
             MidiAction::BenderDown => self.bend(track, argument, tick, false),
+            MidiAction::SetBender => {
+                if tick == 0 {
+                    self.set_bender(track, bender_from_argument(argument));
+                }
+            }
         }
     }
 
@@ -790,6 +812,44 @@ impl OctamedicEngine {
             let period = (period as i32 + change).clamp(MIN_SLIDE_PERIOD, MAX_SLIDE_PERIOD);
             self.set_period(track, period as u16);
         }
+    }
+
+    // the line's note is only where to slide to
+    fn set_portamento(&mut self, track: usize, speed: u8, note: u8) {
+        if self.voice_states[track].period.is_none() {
+            return;
+        }
+        if speed != 0 {
+            self.voice_states[track].portamento_speed = speed;
+        }
+        if let Some(target) = self.note_period(track, note) {
+            self.voice_states[track].target = Some(target);
+        }
+    }
+
+    fn slide_to_target(&mut self, track: usize) {
+        let state = self.voice_states[track];
+        let (Some(period), Some(target)) = (state.period, state.target) else {
+            return;
+        };
+        let speed = state.portamento_speed as u16;
+        let period = if period > target {
+            period.saturating_sub(speed).max(target)
+        } else {
+            period.saturating_add(speed).min(target)
+        };
+        self.set_period(track, period);
+    }
+
+    // the period the track's instrument plays the note at
+    fn note_period(&self, track: usize, note: u8) -> Option<u16> {
+        if note == 0 || note > MAX_NOTE {
+            return None;
+        }
+        let instrument = self.instrument(self.track_instruments[track]?)?;
+        let sample = instrument.sample()?;
+        let transpose = instrument.transpose.wrapping_add(self.global_transpose);
+        return Some(sample_note(note, transpose, instrument.finetune, sample.octaves).period);
     }
 
     // a new note doesn't reset the bender, and 00 does
@@ -898,6 +958,7 @@ impl OctamedicEngine {
             note,
             instrument: instrument_number,
             volume: line_volume,
+            plays_sample,
         } = start;
         if track >= MAX_TRACKS || note.value == 0 || note.value > MAX_NOTE {
             return false;
@@ -928,6 +989,9 @@ impl OctamedicEngine {
             let midi_note = note.value as i32 + MIDI_NOTE_BEFORE_C1 as i32 + transpose as i32;
             let volume = line_volume.unwrap_or(self.note_volumes[track]);
             self.start_midi_note(track, channel, midi_note, volume, suppress_off);
+        }
+        if !plays_sample {
+            return false;
         }
         let Some(sample) = sample else {
             self.write(track, PaulaWrite::DmaOff);
@@ -988,6 +1052,7 @@ impl OctamedicEngine {
         };
         if let Some(state) = self.voice_states.get_mut(channel) {
             state.period = Some(played.period);
+            state.target = None;
         }
         let writes = [
             PaulaWrite::DmaOff,
@@ -1099,6 +1164,7 @@ impl OctamedicEngine {
         self.write(track, PaulaWrite::DmaOff);
         if let Some(state) = self.voice_states.get_mut(track) {
             state.period = None;
+            state.target = None;
         }
         if let Some(hold) = self.holds.get_mut(track) {
             *hold = Hold::default();
@@ -1129,10 +1195,23 @@ const BENDER_MAX: u16 = 0x3FFF;
 const BENDER_STEP: u16 = 8;
 const PITCH_BENDER: u8 = 0xE0;
 
+// 80 to FF are negative, 00 the centre
+fn bender_from_argument(argument: u8) -> u16 {
+    let value = argument as i8 as i32;
+    let bender = if value >= 0 {
+        BENDER_CENTRE as i32 + value * (BENDER_MAX - BENDER_CENTRE) as i32 / 127
+    } else {
+        BENDER_CENTRE as i32 + value * (BENDER_CENTRE as i32 / 128)
+    };
+    return bender as u16;
+}
+
 struct NoteOn {
     note: OctamedicNote,
     instrument: Option<InstrumentId>,
     volume: Option<u8>,
+    // false to leave the sample voice alone, with the note only sent to MIDI
+    plays_sample: bool,
 }
 
 impl NoteOn {
@@ -1141,6 +1220,7 @@ impl NoteOn {
             note,
             instrument,
             volume: None,
+            plays_sample: true,
         };
     }
 }
@@ -1150,12 +1230,16 @@ struct ActiveEffect {
     sampled: Option<SampledAction>,
     midi: Option<MidiAction>,
     argument: u8,
+    note: u8,
 }
 
 #[derive(Clone, Copy)]
 struct VoiceState {
     // None until the track has played a note
     period: Option<u16>,
+    // where a portamento slides to
+    target: Option<u16>,
+    portamento_speed: u8,
     // 14 bits
     bender: u16,
 }
@@ -1164,6 +1248,8 @@ impl Default for VoiceState {
     fn default() -> Self {
         return Self {
             period: None,
+            target: None,
+            portamento_speed: 0,
             bender: BENDER_CENTRE,
         };
     }
@@ -3005,6 +3091,78 @@ mod tests {
         let ticks = midi_ticks(&[(0, 13, 0x02, 0xFF)], 8, 8);
         assert_eq!(ticks[5], [vec![0xE0, 0x00, 0x00]]);
         assert_eq!(ticks[7], [vec![0xE0, 0x00, 0x00]]);
+    }
+
+    #[test]
+    fn portamento_slides_to_the_notes_period_and_stops_there() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x50)];
+        let ticks = sampled_ticks(|_| {}, &lines, 4, 8);
+        assert_eq!(periods(&ticks), [428, 428, 428, 428, 428, 348, 268, 214]);
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0, 0), (1, 1, 0x03, 0x64)], 3, 6);
+        assert_eq!(periods(&ticks), [428, 428, 428, 428, 528, 628]);
+    }
+
+    #[test]
+    fn portamento_doesnt_play_its_note() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x50)];
+        let ticks = sampled_ticks(|_| {}, &lines, 4, 8);
+        for writes in &ticks[4..] {
+            assert!(
+                writes
+                    .iter()
+                    .all(|write| matches!(write, PaulaWrite::Period(_)))
+            );
+        }
+    }
+
+    #[test]
+    fn portamento_without_speed_uses_the_last_one_and_goes_on_without_a_note() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x50), (2, 0, 0x03, 0x00)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 9);
+        assert_eq!(
+            periods(&ticks),
+            [428, 428, 428, 428, 348, 268, 268, 214, 214]
+        );
+    }
+
+    #[test]
+    fn portamento_follows_the_instruments_transpose() {
+        let lines = [(0, 13, 0, 0), (1, 1, 0x03, 0xFF)];
+        let ticks = sampled_ticks(|i| i.transpose = 12, &lines, 2, 4);
+        assert_eq!(periods(&ticks), [214, 214, 214, 428]);
+    }
+
+    #[test]
+    fn portamento_before_any_note_does_nothing() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x03, 0x10)], 3, 3);
+        assert!(
+            ticks
+                .iter()
+                .flatten()
+                .all(|write| !matches!(write, PaulaWrite::Period(_)))
+        );
+    }
+
+    #[test]
+    fn a_new_note_clears_the_portamento_target() {
+        let lines = [
+            (0, 13, 0, 0),
+            (1, 25, 0x03, 0x10),
+            (2, 13, 0, 0),
+            (3, 0, 0x03, 0x10),
+        ];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 8);
+        assert_eq!(periods(&ticks), [428, 428, 428, 412, 428, 428, 428, 428]);
+    }
+
+    #[test]
+    fn set_bender_sends_the_value_with_the_note_playing() {
+        let value = |argument| midi_ticks(&[(0, 13, 0x03, argument)], 1, 1).remove(0);
+        assert_eq!(value(0x7F), [vec![0x90, 48, 127], vec![0xE0, 0x7F, 0x7F]]);
+        assert_eq!(value(0x00)[1], [0xE0, 0x00, 0x40]);
+        assert_eq!(value(0x40)[1], [0xE0, 0x1F, 0x60]);
+        assert_eq!(value(0xFF)[1], [0xE0, 0x40, 0x3F]);
+        assert_eq!(value(0x80)[1], [0xE0, 0x00, 0x00]);
     }
 
     #[test]

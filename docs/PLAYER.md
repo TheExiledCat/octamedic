@@ -185,6 +185,13 @@ reset the bender, 01 with 00 on a line's first tick does.
 02 is the same the other way: it raises the period down to 856, or lowers the pitch bender down to
 nothing.
 
+03 slides the period toward the line's note, xx periods a tick, and stops exactly on it. The note
+isn't played: it only sets the target, worked out like a normal note with the track's instrument.
+xx of 00 uses the last speed, and a line with no note goes on toward the target it has. Nothing
+happens before the track has played a note, and a new note drops the target. On a MIDI instrument
+03 is the absolute pitch bender instead, signed, 80 lowest, 00 centre and 7F highest, sent on the
+line's first tick, and the line's note plays as usual.
+
 ## Not done yet
 
 - Effects without an action in the tables.
