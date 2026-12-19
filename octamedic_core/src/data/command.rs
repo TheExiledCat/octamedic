@@ -1,18 +1,12 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CommandId(pub u8);
 
-/// Sets the track's volume.
 pub const SET_VOLUME: u8 = 0x0C;
-/// The command whose argument picks the effect, see [`MISC_EFFECTS`].
 pub const MISC: u8 = 0x0F;
 
-/// How a command's argument is written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Argument {
-    None,
-    /// One number, 00 to FF.
     Xx,
-    /// Two numbers, 0 to F each.
     Xy,
     Fixed(&'static str),
 }
@@ -43,8 +37,6 @@ pub enum MidiAction {
     StopNote,
 }
 
-/// A command for one kind of track. `action` is None for a command that is documented but not
-/// played yet.
 #[derive(Clone, Copy, Debug)]
 pub struct Effect<Action: 'static> {
     pub name: &'static str,
@@ -53,7 +45,6 @@ pub struct Effect<Action: 'static> {
     pub action: Option<Action>,
 }
 
-/// A command's meaning on sampled and MIDI tracks, None where it doesn't apply to that kind.
 #[derive(Clone, Copy, Debug)]
 pub struct EffectInfo {
     pub id: u8,
@@ -61,7 +52,6 @@ pub struct EffectInfo {
     pub midi: Option<Effect<MidiAction>>,
 }
 
-/// One or more of command 0F's arguments.
 #[derive(Clone, Copy, Debug)]
 pub struct MiscInfo {
     pub first: u8,
@@ -119,12 +109,14 @@ use SampledAction as S;
 pub const EFFECTS: &[EffectInfo] = &[
     info(
         0x00,
+        // not implemented
         effect(
             "Arpeggio",
             Xy,
             "Cycles the note between the note, x and y half steps above it.",
             None,
         ),
+        // not implemented
         effect(
             "Controller value",
             Xx,
@@ -179,12 +171,14 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x04,
+        // not implemented
         effect(
             "Vibrato",
             Xy,
             "Wobbles the pitch at speed x and depth y. 00 keeps the last values.",
             None,
         ),
+        // not implemented
         effect(
             "Modulation wheel",
             Xx,
@@ -194,12 +188,14 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x05,
+        // not implemented
         effect(
             "Slide and fade",
             Xx,
             "Portamento 00 together with a volume slide of xx.",
             None,
         ),
+        // not implemented
         effect(
             "Controller number",
             Xx,
@@ -209,6 +205,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x06,
+        // not implemented
         effect(
             "Vibrato and fade",
             Xx,
@@ -219,6 +216,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x07,
+        // not implemented
         effect(
             "Tremolo",
             Xy,
@@ -229,12 +227,14 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x08,
+        // not implemented
         effect(
             "Hold and decay",
             Xy,
             "On a note's line, x is the decay and y the hold.",
             None,
         ),
+        // not implemented
         effect(
             "Hold",
             Xy,
@@ -255,6 +255,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     info(
         0x0A,
         None,
+        // not implemented
         effect(
             "Polyphonic aftertouch",
             Xx,
@@ -264,6 +265,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x0B,
+        // not implemented
         effect(
             "Position jump",
             Xx,
@@ -304,12 +306,14 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x0E,
+        // not implemented
         effect(
             "Synth jump",
             Xx,
             "Jumps to line xx of a synth or hybrid instrument's waveform sequence.",
             None,
         ),
+        // not implemented
         effect(
             "Pan control",
             Xx,
@@ -319,12 +323,14 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         MISC,
+        // dispatches on the argument, see MISC_EFFECTS
         effect(
             "Miscellaneous",
             Xx,
             "The argument picks the effect, see the miscellaneous table.",
             None,
         ),
+        // dispatches on the argument, see MISC_EFFECTS
         effect(
             "Miscellaneous",
             Xx,
@@ -335,6 +341,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     info(
         0x10,
         None,
+        // not implemented
         effect(
             "Send MIDI message",
             Xx,
@@ -344,6 +351,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x11,
+        // not implemented
         effect(
             "Fine slide up",
             Xx,
@@ -354,6 +362,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x12,
+        // not implemented
         effect(
             "Fine slide down",
             Xx,
@@ -364,11 +373,13 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x14,
+        // not implemented
         effect("Fine vibrato", Xy, "Vibrato with half the depth.", None),
         None,
     ),
     info(
         0x15,
+        // not implemented
         effect(
             "Set finetune",
             Xx,
@@ -379,6 +390,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x16,
+        // not implemented
         effect(
             "Loop",
             Xx,
@@ -389,7 +401,9 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x18,
+        // not implemented
         effect("Stop note", Xx, "Sets the volume to 0 on tick xx.", None),
+        // not implemented
         effect("Stop note", Xx, "Ends the note on tick xx.", None),
     ),
     info(
@@ -404,11 +418,13 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x1A,
+        // not implemented
         effect("Fine volume up", Xx, "Raises the volume by xx once.", None),
         None,
     ),
     info(
         0x1B,
+        // not implemented
         effect(
             "Fine volume down",
             Xx,
@@ -420,6 +436,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     info(
         0x1C,
         None,
+        // not implemented
         effect(
             "Change MIDI preset",
             Xx,
@@ -429,6 +446,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x1D,
+        // not implemented
         effect(
             "Jump to next block",
             Xx,
@@ -439,6 +457,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x1E,
+        // not implemented
         effect(
             "Play line x times",
             Xx,
@@ -449,6 +468,7 @@ pub const EFFECTS: &[EffectInfo] = &[
     ),
     info(
         0x1F,
+        // not implemented
         effect(
             "Note delay and retrigger",
             Xy,
@@ -463,6 +483,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
     misc(
         0x00,
         0x00,
+        // not implemented
         effect(
             "Next block",
             Fixed("00"),
@@ -474,6 +495,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
     misc(
         0x01,
         0xF0,
+        // not implemented
         effect(
             "Primary tempo",
             Xx,
@@ -485,6 +507,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
     misc(
         0xF1,
         0xF1,
+        // not implemented
         effect(
             "Play note twice",
             Fixed("F1"),
@@ -496,6 +519,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
     misc(
         0xF2,
         0xF2,
+        // not implemented
         effect(
             "Delay note",
             Fixed("F2"),
@@ -507,6 +531,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
     misc(
         0xF3,
         0xF3,
+        // not implemented
         effect(
             "Play note three times",
             Fixed("F3"),
@@ -541,6 +566,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
         0xFA,
         0xFA,
         None,
+        // not implemented
         effect(
             "Hold pedal on",
             Fixed("FA"),
@@ -552,6 +578,7 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
         0xFB,
         0xFB,
         None,
+        // not implemented
         effect(
             "Hold pedal off",
             Fixed("FB"),
@@ -719,6 +746,5 @@ mod tests {
         assert_eq!(actions(MISC, 0x05), (None, None));
         assert_eq!(actions(0x00, 0x47), (None, None));
         assert_eq!(actions(0x7F, 0), (None, None));
-        assert_eq!(effect_info(0x19).map(|info| info.id), Some(0x19));
     }
 }

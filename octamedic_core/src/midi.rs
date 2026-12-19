@@ -8,7 +8,16 @@ use wmidi::MidiMessage;
 
 const CLIENT_NAME: &str = "OctaMEDIC";
 
-const LAST_NOTE: u8 = 0x7F;
+/// The highest value a data byte holds.
+pub const MAX_DATA: u8 = 0x7F;
+pub const NOTE_OFF: u8 = 0x80;
+pub const NOTE_ON: u8 = 0x90;
+pub const CONTROL_CHANGE: u8 = 0xB0;
+pub const CHANNEL_PRESSURE: u8 = 0xD0;
+pub const PITCH_BENDER: u8 = 0xE0;
+/// The pitch bender's 14 bit range.
+pub const BENDER_MAX: u16 = ((MAX_DATA as u16) << 7) | MAX_DATA as u16;
+pub const BENDER_CENTRE: u16 = 1 << 13;
 
 /// A MIDI port. `id` opens it and `name` is for showing; see [`find_device`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,7 +215,7 @@ pub fn describe(direction: &str, bytes: &[u8]) -> Option<String> {
 /// The OctaMED note for a MIDI one, `None` below C-1.
 pub fn octamed_note(midi_note: u8) -> Option<u8> {
     let note = midi_note.checked_sub(MIDI_NOTE_BEFORE_C1)?;
-    return (1..=LAST_NOTE).contains(&note).then_some(note);
+    return (1..=MAX_DATA).contains(&note).then_some(note);
 }
 
 #[derive(Debug, PartialEq, Eq)]

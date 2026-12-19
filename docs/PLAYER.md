@@ -152,14 +152,14 @@ examples.
 ## Effects
 
 Every command is in the tables in `data/command.rs`: `EFFECTS` for commands 00 to 1F and
-`MISC_EFFECTS` for the arguments of command 0F. Each entry has the name, argument notation (`xx`
-or `xy`) and description for sampled tracks and for MIDI tracks, which a help screen can list, and
-an action for what the engine does with it, or none while the command isn't played yet.
+`MISC_EFFECTS` for the arguments of command 0F. Each entry has the name, argument notation (`xx` or
+`xy`) and description for sampled and for MIDI tracks, and an action, or none, marked `not
+implemented`, while the engine doesn't play it. The original manual explains what each does.
 
-On a line's first tick `play_row` looks the command up with `actions`, plays the note, then
-`run_effects` runs the actions. They run again on every later tick of the line, with the tick
-number, so each action decides which ticks it acts on. The sampled action acts on the track's
-sample voice and the MIDI action on its MIDI note, so a command can have both.
+`play_row` looks a line's command up with `actions` and keeps it in `line_effects`, which a track's
+next line replaces. After the note, `run_effects` runs the one-shot actions on the line's first
+tick and the per-tick ones (slides, 0D, bender steps) on every tick including the first. What lasts
+over lines is the voice's own state: period, portamento target and speed, and the pitch bender.
 
 0C sets the track's volume, read as hex or as two decimal digits depending on the song's VOL HEX/DEC
 setting, and capped at 64. It's the same volume decay fades, and like MED it lasts until the track's
@@ -177,48 +177,20 @@ differently. With Shift held, every volume command in the song is rewritten as w
 same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument` and
 `volume_argument` in `data/volume.rs` go between the two.
 
-01 lowers the track's period by xx on every tick of the line but the first, down to 113, which
-raises the pitch. 00 does nothing. On a MIDI instrument it raises the pitch bender by 8 times xx a
-tick instead, up to the 14 bit maximum, and sends it on the instrument's channel. A new note doesn't
-reset the bender, 01 with 00 on a line's first tick does.
+Where this differs from the manual or isn't in it:
 
-02 is the same the other way: it raises the period down to 856, or lowers the pitch bender down to
-nothing.
-
-03 slides the period toward the line's note, xx periods a tick, and stops exactly on it. The note
-isn't played: it only sets the target, worked out like a normal note with the track's instrument.
-xx of 00 uses the last speed, and a line with no note goes on toward the target it has. Nothing
-happens before the track has played a note, and a new note drops the target. On a MIDI instrument
-03 is the absolute pitch bender instead, signed, 80 lowest, 00 centre and 7F highest, sent on the
-line's first tick, and the line's note plays as usual.
-
-09 sets the ticks per line, from 01 to 20 in hex, and ignores other values. It changes the engine's
-tempo only. The tempo shown in the play panel is the song's and doesn't follow it, and the next
-tempo change from the panel replaces it.
-
-0D slides the volume, x up or y down, on every tick but the first, between 0 and 64. When x isn't
-0 only the crescendo happens. It's the same volume decay fades, so once a hold has run out it does
-nothing. On a MIDI instrument 0D sends channel pressure instead, 00 to 7F, on the instrument's
-channel.
-
-0FF8 turns the low-pass filter off and 0FF9 on. Like 09 it changes the engine only, so the FILTER button in
-the play panel keeps showing the song's setting.
-
-0FFD sets the pitch to the line's note at once, without playing it, so the sample goes on from where
-it is. It also sets the portamento target. It does nothing without a note, or before the track has
-played one.
-
-0FFF stops the track's note: the sample's DMA goes off and a MIDI instrument sends its note off.
-
-0FFE stops the song once its line has played, the same as the stop button.
-
-19 starts the sample xx times 256 bytes in, on a line with a note. The offset counts from the start
-of the octave copy the note plays, and the loop stays as it is. An offset past the end of what
-plays leaves only silence.
+- STS, which skips the first tick, isn't supported, so effects always run on it too.
+- 09 and 0FF8/0FF9 change the engine only. The tempo and FILTER button in the play panel keep
+  showing the song's settings.
+- The target period of 03 and 0FFD is worked out like a normal note with the track's instrument,
+  and doesn't follow the octave copies of a multi-octave sample.
+- On a MIDI instrument the effects use the channel of the track's current instrument. Stopping
+  centres a bender that was moved.
+- 19xx past the end of what plays leaves only silence.
 
 ## Not done yet
 
-- Effects without an action in the tables.
+- Effects marked `not implemented` in the tables.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
 - Synth instruments. MIDI instruments send their notes, with start, continue, stop and the clock

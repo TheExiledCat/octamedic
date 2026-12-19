@@ -100,6 +100,10 @@ const PERIODS: [[u16; 36]; 16] = [
     ],
 ];
 
+const NATURAL_TABLE: usize = (-MIN_FINETUNE) as usize;
+pub const LONGEST_PERIOD: u16 = PERIODS[NATURAL_TABLE][0];
+pub const SHORTEST_PERIOD: u16 = PERIODS[NATURAL_TABLE][35];
+
 const NOTES_PER_OCTAVE: i8 = 12;
 
 // anything above this gets dropped an octave first

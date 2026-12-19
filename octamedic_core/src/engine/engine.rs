@@ -8,7 +8,7 @@ use mmd::mmd::module::SONG_TRACKS;
 
 use super::{
     handle::{EngineCommand, EngineStatus},
-    period::{SampleNote, sample_note},
+    period::{LONGEST_PERIOD, SHORTEST_PERIOD, SampleNote, sample_note},
 };
 use crate::{
     amiga::{
@@ -17,19 +17,23 @@ use crate::{
     },
     data::{
         command::{MidiAction, SampledAction, actions},
-        instrument::{InstrumentId, MAX_INSTRUMENT_VOLUME, OctamedicInstrument, OctamedicSample},
+        instrument::{
+            InstrumentId, MAX_INSTRUMENT_VOLUME, MIDI_CHANNELS, OctamedicInstrument,
+            OctamedicSample,
+        },
         note::OctamedicNote,
         pattern::{MAX_TRACKS, OctamedicPattern, OctamedicPatternTrack, PatternId},
-        tempo::OctamedicTempo,
+        tempo::{MAX_TICKS_PER_LINE, OctamedicTempo},
         volume::volume_from_argument,
     },
     midi::{
-        ALL_NOTES_OFF, CLOCK, MAX_OFFSET_MS, MIDI_CONTINUE, MIDI_NOTE_BEFORE_C1, MIDI_START,
-        MIDI_STOP, MidiSink,
+        ALL_NOTES_OFF, BENDER_CENTRE, BENDER_MAX, CHANNEL_PRESSURE, CLOCK, CONTROL_CHANGE,
+        MAX_DATA, MAX_OFFSET_MS, MIDI_CONTINUE, MIDI_NOTE_BEFORE_C1, MIDI_START, MIDI_STOP,
+        MidiSink, NOTE_OFF, NOTE_ON, PITCH_BENDER,
     },
 };
 
-pub const MAX_NOTE: u8 = 0x7F;
+pub const MAX_NOTE: u8 = MAX_DATA;
 
 // a channel past the tracks for previews and the sample editor, so they leave the song's alone
 const PREVIEW_CHANNEL: usize = MAX_TRACKS;
@@ -114,16 +118,13 @@ pub struct OctamedicEngine {
     renderer: Box<dyn Renderer>,
     // last instrument per track, for notes with no instrument number
     track_instruments: [Option<InstrumentId>; MAX_TRACKS],
-    // the instrument each channel's voice was last started with, None for a preview
-    voices: [Option<InstrumentId>; MAX_TRACKS + 1],
+    voices: [Voice; MAX_TRACKS + 1],
     // before track and master volume
     note_volumes: [u8; MAX_TRACKS],
     holds: [Hold; MAX_TRACKS],
-    // the line's command on each track, which runs again on every tick
-    active_effects: [ActiveEffect; MAX_TRACKS],
+    line_effects: [LineEffect; MAX_TRACKS],
     // set by a line's command, which stops the song once the line has played
     stop_after_line: bool,
-    voice_states: [VoiceState; MAX_TRACKS],
     active_instrument: Option<InstrumentId>,
 }
 
@@ -187,12 +188,11 @@ impl OctamedicEngine {
             clock_pulses_owed: 0.0,
             renderer,
             track_instruments: [None; MAX_TRACKS],
-            voices: [None; MAX_TRACKS + 1],
+            voices: [Voice::default(); MAX_TRACKS + 1],
             note_volumes: [0; MAX_TRACKS],
             holds: [Hold::default(); MAX_TRACKS],
-            active_effects: [ActiveEffect::default(); MAX_TRACKS],
+            line_effects: [LineEffect::default(); MAX_TRACKS],
             stop_after_line: false,
-            voice_states: [VoiceState::default(); MAX_TRACKS],
             active_instrument: None,
         };
     }
@@ -241,8 +241,8 @@ impl OctamedicEngine {
         self.send_pending_now();
         for track in 0..MAX_TRACKS {
             if let Some(sounding) = self.midi_notes[track].take() {
-                self.send_now(&[0x80 | sounding.channel, sounding.note, 0]);
-                self.send_now(&[0xB0 | sounding.channel, ALL_NOTES_OFF, 0]);
+                self.send_now(&[NOTE_OFF | sounding.channel, sounding.note, 0]);
+                self.send_now(&[CONTROL_CHANGE | sounding.channel, ALL_NOTES_OFF, 0]);
             }
         }
         self.midi_output = output;
@@ -308,7 +308,7 @@ impl OctamedicEngine {
     fn publish_sample_position(&self) {
         let position = self.active_instrument.and_then(|active| {
             return (0..=PREVIEW_CHANNEL)
-                .filter(|&channel| self.voices[channel] == Some(active))
+                .filter(|&channel| self.voices[channel].instrument == Some(active))
                 .find_map(|channel| self.renderer.sample_position(channel));
         });
         self.status.set_sample_position(position);
@@ -385,7 +385,7 @@ impl OctamedicEngine {
             EngineCommand::Preview(Some((sample, note))) => {
                 let played = sample_note(note.value, 0, 0, sample.octaves);
                 self.trigger(PREVIEW_CHANNEL, sample, played, self.preview_volume, 0);
-                self.voices[PREVIEW_CHANNEL] = None;
+                self.voices[PREVIEW_CHANNEL].instrument = None;
             }
             EngineCommand::Preview(None) => self.release(PREVIEW_CHANNEL),
             EngineCommand::SetActiveInstrument(instrument) => {
@@ -540,11 +540,16 @@ impl OctamedicEngine {
         self.mode = PlayMode::Paused;
         self.status.set_play_mode(PlayMode::Paused);
         self.release_all();
-        self.active_effects = [ActiveEffect::default(); MAX_TRACKS];
+        self.line_effects = [LineEffect::default(); MAX_TRACKS];
+        for track in 0..MAX_TRACKS {
+            if self.voices[track].bender != BENDER_CENTRE {
+                self.set_bender(track, BENDER_CENTRE);
+            }
+        }
         if was_playing {
             // every channel, not only the ones that had notes
-            for channel in 0..crate::data::instrument::MIDI_CHANNELS {
-                self.send_midi(&[0xB0 | channel, ALL_NOTES_OFF, 0]);
+            for channel in 0..MIDI_CHANNELS {
+                self.send_midi(&[CONTROL_CHANGE | channel, ALL_NOTES_OFF, 0]);
             }
         }
     }
@@ -712,7 +717,7 @@ impl OctamedicEngine {
             };
             let instrument = (line.instrument_id.0 != 0).then_some(line.instrument_id);
             let (sampled, midi) = actions(line.command_id.0, line.command_value);
-            self.active_effects[track] = ActiveEffect {
+            self.line_effects[track] = LineEffect {
                 sampled,
                 midi,
                 argument: line.command_value,
@@ -748,129 +753,82 @@ impl OctamedicEngine {
         }
     }
 
-    // after the line's note, so they act on it
+    // after the line's note, so they act on it. STS, which skips the first tick, isn't supported
     fn run_effects(&mut self, track: usize, tick: u32) {
-        let ActiveEffect {
+        let line = self.line_effects[track];
+        if tick == 0 {
+            self.run_once(track, line);
+        }
+        self.run_each_tick(track, line);
+    }
+
+    fn run_once(&mut self, track: usize, line: LineEffect) {
+        let LineEffect {
             sampled,
             midi,
             argument,
             note,
-        } = self.active_effects[track];
-        if let Some(action) = sampled {
-            self.run_sampled(track, action, argument, note, tick);
-        }
-        if let Some(action) = midi {
-            self.run_midi(track, action, argument, tick);
-        }
-    }
-
-    fn run_sampled(
-        &mut self,
-        track: usize,
-        action: SampledAction,
-        argument: u8,
-        note: u8,
-        tick: u32,
-    ) {
-        let first = tick == 0;
-        match action {
-            SampledAction::SetVolume => {
-                if first {
-                    self.set_volume(track, argument);
-                }
-            }
-            SampledAction::SlideUp => {
-                if !first {
-                    self.slide_period(track, -(argument as i32));
-                }
-            }
-            SampledAction::SlideDown => {
-                if !first {
-                    self.slide_period(track, argument as i32);
-                }
-            }
-            SampledAction::SecondaryTempo => {
-                if first && (1..=MAX_SECONDARY_TEMPO).contains(&argument) {
+        } = line;
+        match sampled {
+            Some(SampledAction::SetVolume) => self.set_volume(track, argument),
+            Some(SampledAction::SecondaryTempo) => {
+                if (1..=MAX_TICKS_PER_LINE).contains(&argument) {
                     self.tempo.ticks_per_line = argument;
                 }
             }
-            SampledAction::FilterOff => {
-                if first {
-                    self.renderer.set_filter(false);
-                }
+            Some(SampledAction::FilterOff) => self.renderer.set_filter(false),
+            Some(SampledAction::FilterOn) => self.renderer.set_filter(true),
+            Some(SampledAction::SetPitch) => self.set_pitch(track, note),
+            Some(SampledAction::Portamento) => self.set_portamento(track, argument, note),
+            Some(SampledAction::StopNote) => self.release_voice(track),
+            Some(SampledAction::StopSong) => self.stop_after_line = true,
+            _ => {}
+        }
+        match midi {
+            Some(MidiAction::StopNote) => self.end_midi_note(track),
+            Some(MidiAction::ChannelPressure) => {
+                self.send_track_midi(track, CHANNEL_PRESSURE, &[argument.min(MAX_DATA)]);
             }
-            SampledAction::FilterOn => {
-                if first {
-                    self.renderer.set_filter(true);
-                }
+            Some(MidiAction::SetBender) => {
+                self.set_bender(track, bender_from_argument(argument));
             }
-            SampledAction::SetPitch => {
-                if first {
-                    self.set_pitch(track, note);
-                }
+            Some(MidiAction::BenderUp | MidiAction::BenderDown) if argument == 0 => {
+                self.set_bender(track, BENDER_CENTRE);
             }
-            SampledAction::StopNote => {
-                if first {
-                    self.release_voice(track);
-                }
-            }
-            SampledAction::StopSong => {
-                if first {
-                    self.stop_after_line = true;
-                }
-            }
-            SampledAction::SampleOffset => {}
-            SampledAction::VolumeSlide => {
-                if !first {
-                    self.slide_volume(track, argument);
-                }
-            }
-            SampledAction::Portamento => {
-                if first {
-                    self.set_portamento(track, argument, note);
-                } else {
-                    self.slide_to_target(track);
-                }
-            }
+            _ => {}
         }
     }
 
-    fn run_midi(&mut self, track: usize, action: MidiAction, argument: u8, tick: u32) {
-        match action {
-            MidiAction::SetVelocity => {}
-            MidiAction::BenderUp => self.bend(track, argument, tick, true),
-            MidiAction::BenderDown => self.bend(track, argument, tick, false),
-            MidiAction::StopNote => {
-                if tick == 0 {
-                    self.end_midi_note(track);
-                }
-            }
-            MidiAction::ChannelPressure => {
-                if tick == 0 {
-                    self.send_track_midi(track, CHANNEL_PRESSURE, &[argument.min(0x7F)]);
-                }
-            }
-            MidiAction::SetBender => {
-                if tick == 0 {
-                    self.set_bender(track, bender_from_argument(argument));
-                }
-            }
+    fn run_each_tick(&mut self, track: usize, line: LineEffect) {
+        let argument = line.argument;
+        match line.sampled {
+            Some(SampledAction::SlideUp) => self.slide_period(track, -(argument as i32)),
+            Some(SampledAction::SlideDown) => self.slide_period(track, argument as i32),
+            Some(SampledAction::VolumeSlide) => self.slide_volume(track, argument),
+            Some(SampledAction::Portamento) => self.slide_to_target(track),
+            _ => {}
+        }
+        match line.midi {
+            Some(MidiAction::BenderUp) => self.bend(track, argument, true),
+            Some(MidiAction::BenderDown) => self.bend(track, argument, false),
+            _ => {}
         }
     }
 
     fn set_period(&mut self, track: usize, period: u16) {
-        self.voice_states[track].period = Some(period);
+        self.voices[track].period = Some(period);
         self.write(track, PaulaWrite::Period(period));
     }
 
     fn slide_period(&mut self, track: usize, change: i32) {
-        let Some(period) = self.voice_states[track].period else {
+        let Some(period) = self.voices[track].period else {
             return;
         };
-        if change != 0 {
-            let period = (period as i32 + change).clamp(MIN_SLIDE_PERIOD, MAX_SLIDE_PERIOD);
-            self.set_period(track, period as u16);
+        if change == 0 {
+            return;
         }
+        let period = (period as i32 + change).clamp(SHORTEST_PERIOD as i32, LONGEST_PERIOD as i32);
+        self.set_period(track, period as u16);
     }
 
     // the hold running out ends the note, which a slide doesn't bring back
@@ -890,19 +848,19 @@ impl OctamedicEngine {
 
     // the line's note is only where to slide to
     fn set_portamento(&mut self, track: usize, speed: u8, note: u8) {
-        if self.voice_states[track].period.is_none() {
+        if self.voices[track].period.is_none() {
             return;
         }
         if speed != 0 {
-            self.voice_states[track].portamento_speed = speed;
+            self.voices[track].portamento_speed = speed;
         }
         if let Some(target) = self.note_period(track, note) {
-            self.voice_states[track].target = Some(target);
+            self.voices[track].target = Some(target);
         }
     }
 
     fn slide_to_target(&mut self, track: usize) {
-        let state = self.voice_states[track];
+        let state = self.voices[track];
         let (Some(period), Some(target)) = (state.period, state.target) else {
             return;
         };
@@ -917,12 +875,12 @@ impl OctamedicEngine {
 
     // also where a portamento on the following lines slides to
     fn set_pitch(&mut self, track: usize, note: u8) {
-        if self.voice_states[track].period.is_none() {
+        if self.voices[track].period.is_none() {
             return;
         }
         if let Some(period) = self.note_period(track, note) {
             self.set_period(track, period);
-            self.voice_states[track].target = Some(period);
+            self.voices[track].target = Some(period);
         }
     }
 
@@ -937,19 +895,13 @@ impl OctamedicEngine {
         return Some(sample_note(note, transpose, instrument.finetune, sample.octaves).period);
     }
 
-    // a new note doesn't reset the bender, and 00 does
-    fn bend(&mut self, track: usize, argument: u8, tick: u32, up: bool) {
-        if tick == 0 {
-            if argument == 0 {
-                self.set_bender(track, BENDER_CENTRE);
-            }
-            return;
-        }
+    // a new note doesn't reset the bender
+    fn bend(&mut self, track: usize, argument: u8, up: bool) {
         if argument == 0 {
             return;
         }
         let step = argument as u16 * BENDER_STEP;
-        let bender = self.voice_states[track].bender;
+        let bender = self.voices[track].bender;
         let bender = if up {
             (bender + step).min(BENDER_MAX)
         } else {
@@ -959,11 +911,11 @@ impl OctamedicEngine {
     }
 
     fn set_bender(&mut self, track: usize, bender: u16) {
-        self.voice_states[track].bender = bender;
+        self.voices[track].bender = bender;
         self.send_track_midi(
             track,
             PITCH_BENDER,
-            &[(bender & 0x7F) as u8, (bender >> 7) as u8],
+            &[(bender & MAX_DATA as u16) as u8, (bender >> 7) as u8],
         );
     }
 
@@ -979,7 +931,7 @@ impl OctamedicEngine {
             return;
         };
         let mut bytes = [0; MAX_MIDI_BYTES];
-        bytes[0] = status | channel.saturating_sub(1).min(15);
+        bytes[0] = status | wire_channel(channel);
         bytes[1..=data.len()].copy_from_slice(data);
         self.send_midi(&bytes[..=data.len()]);
     }
@@ -1086,7 +1038,7 @@ impl OctamedicEngine {
         let played = sample_note(note.value, transpose, finetune, sample.octaves);
         let volume = self.mixed_volume(track, self.note_volumes[track]);
         self.trigger(track, sample, played, volume, start_offset);
-        self.voices[track] = instrument_id;
+        self.voices[track].instrument = instrument_id;
         return true;
     }
 
@@ -1095,7 +1047,7 @@ impl OctamedicEngine {
         if self.is_muted(track) {
             return;
         }
-        let instrument = self.voices[track].map_or(0, |id| id.0);
+        let instrument = self.voices[track].instrument.map_or(0, |id| id.0);
         let volume = self.mixed_volume(track, self.note_volumes[track]);
         self.status
             .note_triggered(track, note.value, instrument, volume);
@@ -1144,10 +1096,8 @@ impl OctamedicEngine {
         } else {
             (silence(), silence())
         };
-        if let Some(state) = self.voice_states.get_mut(channel) {
-            state.period = Some(played.period);
-            state.target = None;
-        }
+        self.voices[channel].period = Some(played.period);
+        self.voices[channel].target = None;
         let writes = [
             PaulaWrite::DmaOff,
             first,
@@ -1185,16 +1135,12 @@ impl OctamedicEngine {
             PaulaWrite::Period(period),
             PaulaWrite::Volume(MAX_INSTRUMENT_VOLUME),
             PaulaWrite::DmaOn,
-            PaulaWrite::Sample {
-                sample: SILENCE.clone(),
-                start: 0,
-                len: SILENCE.data.len(),
-            },
+            silence(),
         ];
         for write in writes {
             self.write(PREVIEW_CHANNEL, write);
         }
-        self.voices[PREVIEW_CHANNEL] = Some(instrument);
+        self.voices[PREVIEW_CHANNEL].instrument = Some(instrument);
     }
 
     fn send_midi(&mut self, bytes: &[u8]) {
@@ -1222,11 +1168,11 @@ impl OctamedicEngine {
         if self.is_muted(track) || self.midi_output.is_none() {
             return;
         }
-        let note = note.clamp(0, 127) as u8;
-        let velocity = (volume as u32 * 127 / MAX_INSTRUMENT_VOLUME as u32).clamp(1, 127) as u8;
-        // channels are 1 to 16 here and 0 to 15 on the wire
-        let channel = channel.saturating_sub(1).min(15);
-        self.send_midi(&[0x90 | channel, note, velocity]);
+        let note = note.clamp(0, MAX_DATA as i32) as u8;
+        let velocity = (volume as u32 * MAX_DATA as u32 / MAX_INSTRUMENT_VOLUME as u32)
+            .clamp(1, MAX_DATA as u32) as u8;
+        let channel = wire_channel(channel);
+        self.send_midi(&[NOTE_ON | channel, note, velocity]);
         if let Some(sounding) = self.midi_notes.get_mut(track) {
             *sounding = Some(SoundingMidiNote {
                 channel,
@@ -1241,7 +1187,7 @@ impl OctamedicEngine {
             return;
         };
         if !sounding.suppress_off {
-            self.send_midi(&[0x80 | sounding.channel, sounding.note, 0]);
+            self.send_midi(&[NOTE_OFF | sounding.channel, sounding.note, 0]);
         }
     }
 
@@ -1252,9 +1198,9 @@ impl OctamedicEngine {
 
     fn release_voice(&mut self, track: usize) {
         self.write(track, PaulaWrite::DmaOff);
-        if let Some(state) = self.voice_states.get_mut(track) {
-            state.period = None;
-            state.target = None;
+        if let Some(voice) = self.voices.get_mut(track) {
+            voice.period = None;
+            voice.target = None;
         }
         if let Some(hold) = self.holds.get_mut(track) {
             *hold = Hold::default();
@@ -1279,7 +1225,13 @@ impl OctamedicEngine {
 }
 
 const SAMPLE_OFFSET_STEP: usize = 256;
-const MAX_SECONDARY_TEMPO: u8 = 0x20;
+const BENDER_STEP: u16 = 8;
+
+// channels are 1 to 16 here and 0 to 15 on the wire
+fn wire_channel(channel: u8) -> u8 {
+    return channel.saturating_sub(1).min(MIDI_CHANNELS - 1);
+}
+
 fn silence() -> PaulaWrite {
     return PaulaWrite::Sample {
         sample: SILENCE.clone(),
@@ -1288,19 +1240,11 @@ fn silence() -> PaulaWrite {
     };
 }
 
-const MIN_SLIDE_PERIOD: i32 = 113;
-const MAX_SLIDE_PERIOD: i32 = 856;
-const BENDER_CENTRE: u16 = 0x2000;
-const BENDER_MAX: u16 = 0x3FFF;
-const BENDER_STEP: u16 = 8;
-const PITCH_BENDER: u8 = 0xE0;
-const CHANNEL_PRESSURE: u8 = 0xD0;
-
 // 80 to FF are negative, 00 the centre
 fn bender_from_argument(argument: u8) -> u16 {
     let value = argument as i8 as i32;
     let bender = if value >= 0 {
-        BENDER_CENTRE as i32 + value * (BENDER_MAX - BENDER_CENTRE) as i32 / 127
+        BENDER_CENTRE as i32 + value * (BENDER_MAX - BENDER_CENTRE) as i32 / MAX_DATA as i32
     } else {
         BENDER_CENTRE as i32 + value * (BENDER_CENTRE as i32 / 128)
     };
@@ -1329,28 +1273,32 @@ impl NoteOn {
     }
 }
 
+// the line's command, which a track only has until its next line
 #[derive(Clone, Copy, Default)]
-struct ActiveEffect {
+struct LineEffect {
     sampled: Option<SampledAction>,
     midi: Option<MidiAction>,
     argument: u8,
     note: u8,
 }
 
+// what outlasts a line on a channel
 #[derive(Clone, Copy)]
-struct VoiceState {
-    // None until the track has played a note
+struct Voice {
+    // the instrument it was last started with, None for a preview
+    instrument: Option<InstrumentId>,
+    // None until a note has played
     period: Option<u16>,
     // where a portamento slides to
     target: Option<u16>,
     portamento_speed: u8,
-    // 14 bits
     bender: u16,
 }
 
-impl Default for VoiceState {
+impl Default for Voice {
     fn default() -> Self {
         return Self {
+            instrument: None,
             period: None,
             target: None,
             portamento_speed: 0,
@@ -2307,7 +2255,7 @@ mod tests {
     #[test]
     fn a_jump_keeps_held_notes_sounding() {
         let (mut engine, commands, status) = jump_engine(false);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
         for (pattern, row) in [(PatternId(0), 5), (PatternId(1), 3)] {
             commands
                 .send(EngineCommand::Jump {
@@ -2318,7 +2266,7 @@ mod tests {
                 .unwrap();
             let out = run(&mut engine, 50);
             assert_eq!((status.pattern(), status.row()), (pattern.0 as usize, row));
-            assert!(engine.voices[0].is_some());
+            assert!(engine.voices[0].instrument.is_some());
             assert!(engine.track_instruments[0].is_some());
             assert!(out.iter().all(|&sample| sample != 0.0));
         }
@@ -2394,7 +2342,7 @@ mod tests {
             (1, 1, 2)
         );
         assert_eq!(status.play_mode(), PlayMode::SongLoop);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
     }
 
     fn switch_engine(
@@ -2476,10 +2424,10 @@ mod tests {
     #[test]
     fn a_block_switch_keeps_held_notes_sounding() {
         let (mut engine, commands, _, _) = switch_engine(false);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
         switch_to(&commands, 0, 1);
         let out = run(&mut engine, 20);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
         assert!(engine.track_instruments[0].is_some());
         assert!(out.iter().all(|&sample| sample != 0.0));
     }
@@ -3144,15 +3092,15 @@ mod tests {
     }
 
     #[test]
-    fn slide_up_lowers_the_period_every_tick_but_the_first() {
+    fn slide_up_lowers_the_period_every_tick() {
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x01, 0x10)], 4, 4);
-        assert_eq!(periods(&ticks), [428, 412, 396, 380]);
+        assert_eq!(periods(&ticks), [412, 396, 380, 364]);
     }
 
     #[test]
     fn slide_up_stops_at_the_shortest_period() {
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x01, 0xFF)], 4, 4);
-        assert_eq!(periods(&ticks), [428, 173, 113, 113]);
+        assert_eq!(periods(&ticks), [173, 113, 113, 113]);
     }
 
     #[test]
@@ -3164,7 +3112,7 @@ mod tests {
     #[test]
     fn slide_up_lasts_one_line() {
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x01, 0x10), (1, 0, 0, 0)], 2, 4);
-        assert_eq!(periods(&ticks), [428, 412, 412, 412]);
+        assert_eq!(periods(&ticks), [412, 396, 396, 396]);
     }
 
     #[test]
@@ -3179,28 +3127,30 @@ mod tests {
     }
 
     #[test]
-    fn slide_down_raises_the_period_every_tick_but_the_first() {
+    fn slide_down_raises_the_period_every_tick() {
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x02, 0x10)], 4, 4);
-        assert_eq!(periods(&ticks), [428, 444, 460, 476]);
+        assert_eq!(periods(&ticks), [444, 460, 476, 492]);
     }
 
     #[test]
     fn slide_down_stops_at_the_longest_period() {
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x02, 0xFF)], 4, 4);
-        assert_eq!(periods(&ticks), [428, 683, 856, 856]);
+        assert_eq!(periods(&ticks), [683, 856, 856, 856]);
     }
 
     #[test]
-    fn bender_down_lowers_the_bender_every_tick_but_the_first() {
+    fn bender_down_lowers_the_bender_every_tick() {
         let ticks = midi_ticks(&[(0, 13, 0x02, 0x10)], 3, 3);
-        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x3F]]);
-        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x3E]]);
+        assert_eq!(ticks[0][1], [0xE0, 0x00, 0x3F]);
+        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x3E]]);
+        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x3D]]);
     }
 
     #[test]
     fn bender_down_stops_at_the_bottom() {
         let ticks = midi_ticks(&[(0, 13, 0x02, 0xFF)], 8, 8);
-        assert_eq!(ticks[5], [vec![0xE0, 0x00, 0x00]]);
+        assert_eq!(ticks[3], [vec![0xE0, 0x20, 0x00]]);
+        assert_eq!(ticks[4], [vec![0xE0, 0x00, 0x00]]);
         assert_eq!(ticks[7], [vec![0xE0, 0x00, 0x00]]);
     }
 
@@ -3208,9 +3158,9 @@ mod tests {
     fn portamento_slides_to_the_notes_period_and_stops_there() {
         let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x50)];
         let ticks = sampled_ticks(|_| {}, &lines, 4, 8);
-        assert_eq!(periods(&ticks), [428, 428, 428, 428, 428, 348, 268, 214]);
+        assert_eq!(periods(&ticks), [428, 428, 428, 428, 348, 268, 214, 214]);
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0, 0), (1, 1, 0x03, 0x64)], 3, 6);
-        assert_eq!(periods(&ticks), [428, 428, 428, 428, 528, 628]);
+        assert_eq!(periods(&ticks), [428, 428, 428, 528, 628, 728]);
     }
 
     #[test]
@@ -3228,11 +3178,11 @@ mod tests {
 
     #[test]
     fn portamento_without_speed_uses_the_last_one_and_goes_on_without_a_note() {
-        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x50), (2, 0, 0x03, 0x00)];
+        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x20), (2, 0, 0x03, 0x00)];
         let ticks = sampled_ticks(|_| {}, &lines, 3, 9);
         assert_eq!(
             periods(&ticks),
-            [428, 428, 428, 428, 348, 268, 268, 214, 214]
+            [428, 428, 428, 396, 364, 332, 300, 268, 236]
         );
     }
 
@@ -3240,7 +3190,7 @@ mod tests {
     fn portamento_follows_the_instruments_transpose() {
         let lines = [(0, 13, 0, 0), (1, 1, 0x03, 0xFF)];
         let ticks = sampled_ticks(|i| i.transpose = 12, &lines, 2, 4);
-        assert_eq!(periods(&ticks), [214, 214, 214, 428]);
+        assert_eq!(periods(&ticks), [214, 214, 428, 428]);
     }
 
     #[test]
@@ -3263,7 +3213,7 @@ mod tests {
             (3, 0, 0x03, 0x10),
         ];
         let ticks = sampled_ticks(|_| {}, &lines, 2, 8);
-        assert_eq!(periods(&ticks), [428, 428, 428, 412, 428, 428, 428, 428]);
+        assert_eq!(periods(&ticks), [428, 428, 412, 396, 428, 428, 428, 428]);
     }
 
     #[test]
@@ -3315,26 +3265,26 @@ mod tests {
     }
 
     #[test]
-    fn volume_slide_lowers_the_volume_every_tick_but_the_first() {
+    fn volume_slide_lowers_the_volume_every_tick() {
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x0D, 0x01)], 4, 4);
-        assert_eq!(volumes(&ticks), [64, 63, 62, 61]);
+        assert_eq!(volumes(&ticks), [63, 62, 61, 60]);
     }
 
     #[test]
     fn volume_slide_crescendo_wins_over_decrescendo() {
         let lines = [(0, 13, 0x0C, 0x10), (1, 0, 0x0D, 0x21)];
         let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
-        assert_eq!(volumes(&ticks), [10, 10, 10, 10, 12, 14]);
+        assert_eq!(volumes(&ticks), [10, 10, 10, 12, 14, 16]);
     }
 
     #[test]
     fn volume_slide_stops_at_0_and_64() {
         let lines = [(0, 13, 0x0C, 0x02), (1, 0, 0x0D, 0x05)];
         let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
-        assert_eq!(volumes(&ticks), [2, 2, 2, 2, 0, 0]);
+        assert_eq!(volumes(&ticks), [2, 2, 2, 0, 0, 0]);
         let lines = [(0, 13, 0x0C, 0x60), (1, 0, 0x0D, 0x50)];
         let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
-        assert_eq!(volumes(&ticks), [60, 60, 60, 60, 64, 64]);
+        assert_eq!(volumes(&ticks), [60, 60, 60, 64, 64, 64]);
     }
 
     #[test]
@@ -3487,18 +3437,18 @@ mod tests {
     }
 
     #[test]
-    fn bender_up_raises_the_bender_every_tick_but_the_first() {
+    fn bender_up_raises_the_bender_every_tick() {
         let ticks = midi_ticks(&[(0, 13, 0x01, 0x10)], 3, 3);
-        assert_eq!(ticks[0], [vec![0x90, 48, 127]]);
-        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x41]]);
-        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x42]]);
+        assert_eq!(ticks[0], [vec![0x90, 48, 127], vec![0xE0, 0x00, 0x41]]);
+        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x42]]);
+        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x43]]);
     }
 
     #[test]
     fn bender_up_stops_at_the_top() {
         let ticks = midi_ticks(&[(0, 13, 0x01, 0xFF)], 8, 8);
-        assert_eq!(ticks[4], [vec![0xE0, 0x60, 0x7F]]);
-        assert_eq!(ticks[5], [vec![0xE0, 0x7F, 0x7F]]);
+        assert_eq!(ticks[3], [vec![0xE0, 0x60, 0x7F]]);
+        assert_eq!(ticks[4], [vec![0xE0, 0x7F, 0x7F]]);
         assert_eq!(ticks[7], [vec![0xE0, 0x7F, 0x7F]]);
     }
 
@@ -3509,12 +3459,25 @@ mod tests {
     }
 
     #[test]
+    fn stopping_centres_the_bender() {
+        let (mut engine, commands, sent) = midi_engine(|instrument| {
+            instrument.midi.channel = Some(1);
+            instrument.kind = InstrumentKind::Empty;
+        });
+        start_lines(&commands, &[(0, 13, 0x01, 0x10)], 2);
+        run(&mut engine, 100);
+        commands.send(EngineCommand::Stop).unwrap();
+        run(&mut engine, 1);
+        assert!(sent.try_iter().any(|message| message == [0xE0, 0x00, 0x40]));
+    }
+
+    #[test]
     fn a_new_note_keeps_the_bender() {
         let lines = [(0, 13, 0x01, 0x10), (1, 13, 0, 0), (2, 13, 0x01, 0x10)];
         let ticks = midi_ticks(&lines, 2, 6);
-        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x41]]);
+        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x42]]);
         assert!(ticks[2].iter().all(|message| message[0] != 0xE0));
-        assert_eq!(ticks[5], [vec![0xE0, 0x00, 0x42]]);
+        assert_eq!(ticks[4][2], [0xE0, 0x00, 0x43]);
     }
 
     #[test]
