@@ -196,6 +196,11 @@ line's first tick, and the line's note plays as usual.
 tempo only. The tempo shown in the play panel is the song's and doesn't follow it, and the next
 tempo change from the panel replaces it.
 
+0D slides the volume, x up or y down, on every tick but the first, between 0 and 64. When x isn't
+0 only the crescendo happens. It's the same volume decay fades, so once a hold has run out it does
+nothing. On a MIDI instrument 0D sends channel pressure instead, 00 to 7F, on the instrument's
+channel.
+
 ## Not done yet
 
 - Effects without an action in the tables.

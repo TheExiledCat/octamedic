@@ -24,6 +24,7 @@ pub enum SampledAction {
     SlideDown,
     Portamento,
     SecondaryTempo,
+    VolumeSlide,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,6 +33,7 @@ pub enum MidiAction {
     BenderUp,
     BenderDown,
     SetBender,
+    ChannelPressure,
 }
 
 /// A command for one kind of track. `action` is None for a command that is documented but not
@@ -284,13 +286,13 @@ pub const EFFECTS: &[EffectInfo] = &[
             "Volume slide",
             Xy,
             "Raises the volume by x, or if x is 0 lowers it by y, on every tick after the first.",
-            None,
+            Some(S::VolumeSlide),
         ),
         effect(
             "Channel pressure",
             Xx,
             "Sends channel aftertouch on the track's last channel, 00 to 7F.",
-            None,
+            Some(M::ChannelPressure),
         ),
     ),
     info(
@@ -622,9 +624,16 @@ mod tests {
         S::SlideDown,
         S::Portamento,
         S::SecondaryTempo,
+        S::VolumeSlide,
     ];
 
-    const MIDI_ACTIONS: &[MidiAction] = &[M::SetVelocity, M::BenderUp, M::BenderDown, M::SetBender];
+    const MIDI_ACTIONS: &[MidiAction] = &[
+        M::SetVelocity,
+        M::BenderUp,
+        M::BenderDown,
+        M::SetBender,
+        M::ChannelPressure,
+    ];
 
     fn sampled_effects() -> Vec<Effect<SampledAction>> {
         let from_effects = EFFECTS.iter().filter_map(|info| info.sampled);

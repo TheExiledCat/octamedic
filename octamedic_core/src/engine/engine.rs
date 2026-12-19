@@ -781,6 +781,11 @@ impl OctamedicEngine {
                     self.tempo.ticks_per_line = argument;
                 }
             }
+            SampledAction::VolumeSlide => {
+                if !first {
+                    self.slide_volume(track, argument);
+                }
+            }
             SampledAction::Portamento => {
                 if first {
                     self.set_portamento(track, argument, note);
@@ -796,6 +801,11 @@ impl OctamedicEngine {
             MidiAction::SetVelocity => {}
             MidiAction::BenderUp => self.bend(track, argument, tick, true),
             MidiAction::BenderDown => self.bend(track, argument, tick, false),
+            MidiAction::ChannelPressure => {
+                if tick == 0 {
+                    self.send_track_midi(track, CHANNEL_PRESSURE, &[argument.min(0x7F)]);
+                }
+            }
             MidiAction::SetBender => {
                 if tick == 0 {
                     self.set_bender(track, bender_from_argument(argument));
@@ -817,6 +827,21 @@ impl OctamedicEngine {
             let period = (period as i32 + change).clamp(MIN_SLIDE_PERIOD, MAX_SLIDE_PERIOD);
             self.set_period(track, period as u16);
         }
+    }
+
+    // the hold running out ends the note, which a slide doesn't bring back
+    fn slide_volume(&mut self, track: usize, argument: u8) {
+        if self.holds[track].ended {
+            return;
+        }
+        let (up, down) = (argument >> 4, argument & 0x0F);
+        let volume = self.note_volumes[track];
+        let volume = if up != 0 {
+            volume.saturating_add(up).min(MAX_INSTRUMENT_VOLUME)
+        } else {
+            volume.saturating_sub(down)
+        };
+        self.set_note_volume(track, volume);
     }
 
     // the line's note is only where to slide to
@@ -1200,6 +1225,7 @@ const BENDER_CENTRE: u16 = 0x2000;
 const BENDER_MAX: u16 = 0x3FFF;
 const BENDER_STEP: u16 = 8;
 const PITCH_BENDER: u8 = 0xE0;
+const CHANNEL_PRESSURE: u8 = 0xD0;
 
 // 80 to FF are negative, 00 the centre
 fn bender_from_argument(argument: u8) -> u16 {
@@ -2953,7 +2979,9 @@ mod tests {
         for &(line, note, command, argument) in lines {
             let track = &mut block.lines[line].tracks[0];
             track.note.value = note;
-            track.instrument_id = InstrumentId(1);
+            if note != 0 {
+                track.instrument_id = InstrumentId(1);
+            }
             track.command_id = CommandId(command);
             track.command_value = argument;
         }
@@ -3188,6 +3216,63 @@ mod tests {
             let ticks = sampled_ticks(|_| {}, &lines, 4, 5);
             assert_eq!(periods(&ticks), [0, 0, 0, 0, 428]);
         }
+    }
+
+    // channel 0's volume after each tick, 0 while DMA's off
+    fn volumes(ticks: &[Vec<PaulaWrite>]) -> Vec<u8> {
+        let (mut volume, mut on) = (0, false);
+        return ticks
+            .iter()
+            .map(|writes| {
+                for write in writes {
+                    match write {
+                        PaulaWrite::Volume(written) => volume = *written,
+                        PaulaWrite::DmaOn => on = true,
+                        PaulaWrite::DmaOff => on = false,
+                        _ => {}
+                    }
+                }
+                if on { volume } else { 0 }
+            })
+            .collect();
+    }
+
+    #[test]
+    fn volume_slide_lowers_the_volume_every_tick_but_the_first() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x0D, 0x01)], 4, 4);
+        assert_eq!(volumes(&ticks), [64, 63, 62, 61]);
+    }
+
+    #[test]
+    fn volume_slide_crescendo_wins_over_decrescendo() {
+        let lines = [(0, 13, 0x0C, 0x10), (1, 0, 0x0D, 0x21)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
+        assert_eq!(volumes(&ticks), [10, 10, 10, 10, 12, 14]);
+    }
+
+    #[test]
+    fn volume_slide_stops_at_0_and_64() {
+        let lines = [(0, 13, 0x0C, 0x02), (1, 0, 0x0D, 0x05)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
+        assert_eq!(volumes(&ticks), [2, 2, 2, 2, 0, 0]);
+        let lines = [(0, 13, 0x0C, 0x60), (1, 0, 0x0D, 0x50)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
+        assert_eq!(volumes(&ticks), [60, 60, 60, 60, 64, 64]);
+    }
+
+    #[test]
+    fn volume_slide_after_the_hold_ended_does_nothing() {
+        let ticks = sampled_ticks(|i| i.hold = 1, &[(0, 13, 0x0D, 0x30)], 4, 4);
+        assert_eq!(volumes(&ticks), [64, 0, 0, 0]);
+    }
+
+    #[test]
+    fn channel_pressure_goes_out_on_the_instruments_channel() {
+        let ticks = midi_ticks(&[(0, 13, 0x0D, 0x40)], 2, 2);
+        assert_eq!(ticks[0], [vec![0x90, 48, 127], vec![0xD0, 0x40]]);
+        assert!(ticks[1].is_empty());
+        let ticks = midi_ticks(&[(0, 13, 0x0D, 0xFF)], 1, 1);
+        assert_eq!(ticks[0][1], [0xD0, 0x7F]);
     }
 
     #[test]
