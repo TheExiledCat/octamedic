@@ -208,6 +208,8 @@ the play panel keeps showing the song's setting.
 it is. It also sets the portamento target. It does nothing without a note, or before the track has
 played one.
 
+0FFF stops the track's note: the sample's DMA goes off and a MIDI instrument sends its note off.
+
 ## Not done yet
 
 - Effects without an action in the tables.

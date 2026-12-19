@@ -28,6 +28,7 @@ pub enum SampledAction {
     FilterOff,
     FilterOn,
     SetPitch,
+    StopNote,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +38,7 @@ pub enum MidiAction {
     BenderDown,
     SetBender,
     ChannelPressure,
+    StopNote,
 }
 
 /// A command for one kind of track. `action` is None for a command that is documented but not
@@ -579,13 +581,13 @@ pub const MISC_EFFECTS: &[MiscInfo] = &[
             "Stop note",
             Fixed("FF"),
             "Ends the note on the track.",
-            None,
+            Some(S::StopNote),
         ),
         effect(
             "Stop note",
             Fixed("FF"),
             "Ends the note on the track.",
-            None,
+            Some(M::StopNote),
         ),
     ),
 ];
@@ -631,6 +633,7 @@ mod tests {
         S::FilterOff,
         S::FilterOn,
         S::SetPitch,
+        S::StopNote,
     ];
 
     const MIDI_ACTIONS: &[MidiAction] = &[
@@ -639,6 +642,7 @@ mod tests {
         M::BenderDown,
         M::SetBender,
         M::ChannelPressure,
+        M::StopNote,
     ];
 
     fn sampled_effects() -> Vec<Effect<SampledAction>> {

@@ -799,6 +799,11 @@ impl OctamedicEngine {
                     self.set_pitch(track, note);
                 }
             }
+            SampledAction::StopNote => {
+                if first {
+                    self.release_voice(track);
+                }
+            }
             SampledAction::VolumeSlide => {
                 if !first {
                     self.slide_volume(track, argument);
@@ -819,6 +824,11 @@ impl OctamedicEngine {
             MidiAction::SetVelocity => {}
             MidiAction::BenderUp => self.bend(track, argument, tick, true),
             MidiAction::BenderDown => self.bend(track, argument, tick, false),
+            MidiAction::StopNote => {
+                if tick == 0 {
+                    self.end_midi_note(track);
+                }
+            }
             MidiAction::ChannelPressure => {
                 if tick == 0 {
                     self.send_track_midi(track, CHANNEL_PRESSURE, &[argument.min(0x7F)]);
@@ -3348,6 +3358,29 @@ mod tests {
         assert_eq!(periods(&ticks), [428, 428, 428, 428]);
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x0F, 0xFD)], 2, 2);
         assert_eq!(periods(&ticks), [0, 0]);
+    }
+
+    #[test]
+    fn stop_note_ends_the_sample() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFF)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 4);
+        assert_eq!(volumes(&ticks), [64, 64, 0, 0]);
+    }
+
+    #[test]
+    fn stop_note_ends_the_slide_with_the_note() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFF), (2, 0, 0x03, 0x10)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 6);
+        assert_eq!(periods(&ticks), [428; 6]);
+    }
+
+    #[test]
+    fn stop_note_sends_the_midi_note_off() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFF)];
+        let ticks = midi_ticks(&lines, 2, 4);
+        assert_eq!(ticks[0], [vec![0x90, 48, 127]]);
+        assert_eq!(ticks[2], [vec![0x80, 48, 0]]);
+        assert!(ticks[3].is_empty());
     }
 
     #[test]
