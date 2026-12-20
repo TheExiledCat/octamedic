@@ -503,7 +503,7 @@ impl OctamedicEngine {
             .map(|pattern| pattern.line_count())
             .sum();
         let lines = lines_before + self.position.row;
-        return ((lines * 4 / self.tempo.lines_per_beat.max(1) as usize) as u32).min(0x3FFF);
+        return (lines * 4 / self.tempo.lines_per_beat.max(1) as usize) as u32;
     }
 
     // the block's sequence position and line count, if playback can move there
