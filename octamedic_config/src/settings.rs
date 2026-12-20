@@ -52,6 +52,10 @@ pub fn describe_setting(key: &str) -> SettingDescription {
             "Records how smoothly OctaMEDIC runs and saves it to profile.txt when you quit. It uses almost no CPU time. Turn it off if you don't need it.",
             None,
         ),
+        "check_updates" => (
+            "Looks on GitHub for a newer OctaMEDIC when it starts and tells you if there is one. Turn it off to never connect.",
+            None,
+        ),
         "fullscreen" => (
             "Starts OctaMEDIC filling the screen, switching the monitor to a low resolution if it can. Alt+Enter turns it on and off while it runs.",
             None,

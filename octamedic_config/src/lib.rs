@@ -104,6 +104,8 @@ pub struct Config {
     /// Records frame timing and saves it to `profile.txt` when the app closes.
     #[serde(default = "switched_on")]
     pub profiler: bool,
+    #[serde(default = "switched_on")]
+    pub check_updates: bool,
     /// Starts in fullscreen, and is kept up to date as the window goes in and out of it.
     #[serde(default)]
     pub fullscreen: bool,
@@ -372,6 +374,7 @@ impl Default for Config {
             video: DEFAULT_VIDEO,
             graphics: GraphicsBackend::Auto,
             profiler: true,
+            check_updates: true,
             fullscreen: false,
             input: InputConfig::default(),
             output: OutputConfig::default(),
@@ -484,6 +487,7 @@ mod tests {
             video: VideoStandard::Ntsc,
             graphics: GraphicsBackend::Dx12,
             profiler: false,
+            check_updates: false,
             fullscreen: true,
             input: InputConfig {
                 device: Some("Microphone".to_owned()),

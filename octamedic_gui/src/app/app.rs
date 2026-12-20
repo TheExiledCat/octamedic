@@ -1,6 +1,8 @@
 use std::{
     collections::HashSet,
     path::PathBuf,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -11,7 +13,10 @@ use octamedic_core::{
     amiga::clock::VideoStandard, data::project::OctamedicProject, engine::handle::EngineHandle,
     midi::MidiWaker,
 };
-use octamedic_util::primitives::Flip;
+use octamedic_util::{
+    primitives::Flip,
+    update::{self, Release},
+};
 use rustuition::{
     gadget::Gadget,
     painter::Painter,
@@ -31,6 +36,7 @@ use crate::{
         profiling::{self, ProfilerConditions, Profiling},
         prompt, screen,
         state::AppState,
+        update_dialog,
         window_shape::WindowShape,
     },
     crash_log,
@@ -98,6 +104,7 @@ pub struct App {
     repeat_held_back: bool,
     // the modifiers don't say which Alt, and right Alt is the Amiga key
     alts_held: [bool; 2],
+    update_check: Option<Receiver<Release>>,
 }
 
 impl App {
@@ -112,6 +119,7 @@ impl App {
         errors: Vec<String>,
     ) -> Result<Self, ImageError> {
         let profiler = config.profiler;
+        let check_updates = config.check_updates;
         // no audio device, run silent instead of bailing
         let mut state =
             AppState::with_config(project, EngineHandle::disconnected(), config, config_path);
@@ -119,6 +127,9 @@ impl App {
         let mut app = Self::with_state(state, drawable_size)?;
         if profiler {
             app.profiling = Some(Profiling::new(renderer, app.conditions()));
+        }
+        if check_updates {
+            app.update_check = Some(start_update_check());
         }
         app.state
             .report_startup_errors(errors.into_iter().chain(audio.err()).collect());
@@ -154,6 +165,7 @@ impl App {
             key_repeat: KeyRepeat::default(),
             repeat_held_back: false,
             alts_held: [false; 2],
+            update_check: None,
         };
         app.fit_viewport(drawable_size);
         return Ok(app);
@@ -384,6 +396,20 @@ impl App {
         }
     }
 
+    fn show_new_release(&mut self) {
+        let Some(check) = &self.update_check else {
+            return;
+        };
+        match check.try_recv() {
+            Ok(release) => {
+                update_dialog::open(&mut self.state, &release);
+                self.update_check = None;
+            }
+            Err(TryRecvError::Disconnected) => self.update_check = None,
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
     /// Once a frame, before it's painted.
     pub fn update(&mut self, host: &mut impl WindowHost) {
         let conditions = self.conditions();
@@ -393,6 +419,7 @@ impl App {
             host.set_title(&window_title(self.video));
         }
         self.state.update();
+        self.show_new_release();
         self.state.screen_filters.advance_frame();
         self.main.update(&mut self.state);
         self.dialogs.update(&mut self.state);
@@ -758,6 +785,16 @@ impl CursorPixels {
             frame.fill(pixel, Rgba { r, g, b, a });
         }
     }
+}
+
+fn start_update_check() -> Receiver<Release> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        if let Some(release) = update::newer_release(env!("CARGO_PKG_VERSION")) {
+            let _ = sender.send(release);
+        }
+    });
+    return receiver;
 }
 
 #[cfg(test)]

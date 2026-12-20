@@ -1,8 +1,14 @@
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    io::{IsTerminal, stderr},
+    path::PathBuf,
+    thread,
+};
 
 mod commands;
 
 use mmd::mmd::parser::OctamedMMDParser;
+use octamedic_util::update;
 
 use crate::commands::{
     repl::{Command, MMDRepl},
@@ -10,7 +16,16 @@ use crate::commands::{
 };
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+    let skip_update_check = args.iter().any(|arg| arg == "--no-update-check");
+    args.retain(|arg| arg != "--no-update-check");
+    if !skip_update_check && stderr().is_terminal() {
+        thread::spawn(|| {
+            if let Some(release) = update::newer_release(env!("CARGO_PKG_VERSION")) {
+                eprintln!("{}", release.announcement());
+            }
+        });
+    }
     let path = PathBuf::from(&args[1]);
     // --rewrite parses and writes it straight back, no repl
 
