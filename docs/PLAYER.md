@@ -151,8 +151,15 @@ examples.
 
 ## Effects
 
-`apply_effects` runs on a line's first tick, after its note, and matches the command number to a
-function for that effect. Only 0C so far.
+Every command is in the tables in `data/command.rs`: `EFFECTS` for commands 00 to 1F and
+`MISC_EFFECTS` for the arguments of command 0F. Each entry has the name, argument notation (`xx` or
+`xy`) and description for sampled and for MIDI tracks, and an action, or none, marked `not
+implemented`, while the engine doesn't play it. The original manual explains what each does.
+
+`play_row` looks a line's command up with `actions` and keeps it in `line_effects`, which a track's
+next line replaces. After the note, `run_effects` runs the one-shot actions on the line's first
+tick and the per-tick ones (slides, 0D, bender steps) on every tick including the first. What lasts
+over lines is the voice's own state: period, portamento target and speed, and the pitch bender.
 
 0C sets the track's volume, read as hex or as two decimal digits depending on the song's VOL HEX/DEC
 setting, and capped at 64. It's the same volume decay fades, and like MED it lasts until the track's
@@ -170,9 +177,21 @@ differently. With Shift held, every volume command in the song is rewritten as w
 same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument` and
 `volume_argument` in `data/volume.rs` go between the two.
 
+Where this differs from the manual or isn't in it:
+
+- 09 and 0FF8/0FF9 change the engine only. The tempo and FILTER button in the play panel keep
+  showing the song's settings. 09 lasts until the song is played again or the tempo is changed in
+  the panel, so every play starts from the song's secondary tempo.
+- The target period of 03 and 0FFD is worked out like a normal note with the track's instrument,
+  and doesn't follow the octave copies of a multi-octave sample.
+- On a MIDI instrument the effects use the channel of the track's current instrument. Stopping
+  centres a bender that was moved.
+- 19xx past the end of what plays leaves only silence.
+
 ## Not done yet
 
-- Effects other than 0C. Each gets a function, called from `apply_effects`.
+- Effects marked `not implemented` in the tables.
+- STS, the switch that skips effects on a line's first tick. Effects always run on it for now.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
 - Synth instruments. MIDI instruments send their notes, and with SEND SYNC on, start, stop, the

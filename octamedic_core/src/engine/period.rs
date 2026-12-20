@@ -1,4 +1,9 @@
-use crate::data::instrument::{MAX_FINETUNE, MIN_FINETUNE, SampleOctaves};
+use std::fmt::{self, Display, Formatter};
+
+use crate::{
+    amiga::clock::AmigaClock,
+    data::instrument::{MAX_FINETUNE, MIN_FINETUNE, SampleOctaves},
+};
 
 // v4 period tables, C-1 to B-3, finetune -8..7. same numbers as ProTracker
 const PERIODS: [[u16; 36]; 16] = [
@@ -100,6 +105,61 @@ const PERIODS: [[u16; 36]; 16] = [
     ],
 ];
 
+const NATURAL_TABLE: usize = (-MIN_FINETUNE) as usize;
+
+/// A Paula period register value, the clock ticks between bytes. 428 is C-2 without finetune.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Period(pub u16);
+
+impl Period {
+    /// C-1 without finetune.
+    pub const LONGEST: Self = Self(PERIODS[NATURAL_TABLE][0]);
+    /// B-3 without finetune.
+    pub const SHORTEST: Self = Self(PERIODS[NATURAL_TABLE][35]);
+
+    /// Bytes per second the sample plays at, 0 for period 0.
+    pub fn frequency(self, clock: &AmigaClock) -> f64 {
+        if self.0 == 0 {
+            return 0.0;
+        }
+        return clock.paula_clock as f64 / self.0 as f64;
+    }
+
+    /// The nearest period for `hertz` bytes per second, kept to what fits the register.
+    pub fn from_frequency(hertz: f64, clock: &AmigaClock) -> Self {
+        if hertz <= 0.0 {
+            return Self(u16::MAX);
+        }
+        let period = (clock.paula_clock as f64 / hertz).round();
+        return Self(period.clamp(0.0, u16::MAX as f64) as u16);
+    }
+
+    /// Moved by `change`, stopping at the register's ends.
+    pub fn slid_by(self, change: i32) -> Self {
+        let moved = (self.0 as i32).saturating_add(change);
+        return Self(moved.clamp(0, u16::MAX as i32) as u16);
+    }
+
+    /// Kept between the shortest and longest period the notes use.
+    pub fn clamp_to_range(self) -> Self {
+        return self.clamp(Self::SHORTEST, Self::LONGEST);
+    }
+
+    /// `speed` closer to `target`, without passing it.
+    pub fn moved_toward(self, target: Self, speed: u16) -> Self {
+        if self > target {
+            return Self(self.0.saturating_sub(speed).max(target.0));
+        }
+        return Self(self.0.saturating_add(speed).min(target.0));
+    }
+}
+
+impl Display for Period {
+    fn fmt(&self, formatter: &mut Formatter) -> fmt::Result {
+        return self.0.fmt(formatter);
+    }
+}
+
 const NOTES_PER_OCTAVE: i8 = 12;
 
 // anything above this gets dropped an octave first
@@ -136,7 +196,7 @@ const EXTRA_LOW_OCTAVES: i8 = 2;
 /// Period for a note the way v4 works it out, for normal samples, no extra octaves.
 /// `transpose` is instrument + song. Low notes get pushed up by octaves until they fit, very high
 /// ones drop one octave, and anything above B-3 folds into the top octave.
-pub fn note_period(note: u8, transpose: i8, finetune: i8) -> u16 {
+pub fn note_period(note: u8, transpose: i8, finetune: i8) -> Period {
     return period_at(note_index(note, transpose), finetune);
 }
 
@@ -145,7 +205,7 @@ pub fn note_period(note: u8, transpose: i8, finetune: i8) -> u16 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SampleNote {
     pub copy: u32,
-    pub period: u16,
+    pub period: Period,
 }
 
 /// Plain samples only have copy 0.
@@ -167,7 +227,7 @@ pub fn sample_note(note: u8, transpose: i8, finetune: i8, octaves: SampleOctaves
     let periods_row = OCTAVE_ROWS[row][octave] as usize;
     return SampleNote {
         copy: OCTAVE_COPIES[row][octave] as u32,
-        period: table(finetune)[periods_row * NOTES_PER_OCTAVE as usize + semitone],
+        period: Period(table(finetune)[periods_row * NOTES_PER_OCTAVE as usize + semitone]),
     };
 }
 
@@ -184,28 +244,28 @@ fn octave_table_row(octaves: SampleOctaves) -> Option<usize> {
     };
 }
 
-fn extra_low_period(index: i8, finetune: i8) -> u16 {
+fn extra_low_period(index: i8, finetune: i8) -> Period {
     let lowered = index - EXTRA_LOW_OCTAVES * NOTES_PER_OCTAVE;
     if lowered >= 0 {
         return period_at(lowered, finetune);
     }
     let first_octave = table(finetune)[index as usize % NOTES_PER_OCTAVE as usize];
     let times = if lowered < -NOTES_PER_OCTAVE { 4 } else { 2 };
-    return first_octave * times;
+    return Period(first_octave * times);
 }
 
 /// The note, 1 for C-1 to 36 for B-3, whose period without finetune is `period`.
-pub fn period_note(period: u16) -> Option<u8> {
+pub fn period_note(period: Period) -> Option<u8> {
     let index = table(0)
         .iter()
-        .position(|&note_period| note_period == period)?;
+        .position(|&note_period| note_period == period.0)?;
     return Some(index as u8 + 1);
 }
 
 /// The note whose period without finetune is closest to `period`.
-pub fn nearest_period_note(period: u16) -> u8 {
+pub fn nearest_period_note(period: Period) -> u8 {
     let table = table(0);
-    let nearest = (0..table.len()).min_by_key(|&index| table[index].abs_diff(period));
+    let nearest = (0..table.len()).min_by_key(|&index| table[index].abs_diff(period.0));
     return nearest.map_or(1, |index| index as u8 + 1);
 }
 
@@ -226,15 +286,15 @@ fn table(finetune: i8) -> &'static [u16; 36] {
     return &PERIODS[(finetune.clamp(MIN_FINETUNE, MAX_FINETUNE) - MIN_FINETUNE) as usize];
 }
 
-fn period_at(index: i8, finetune: i8) -> u16 {
+fn period_at(index: i8, finetune: i8) -> Period {
     let table = table(finetune);
     let index = index as usize;
     if index < table.len() {
-        return table[index];
+        return Period(table[index]);
     }
     // the player's tables repeat the top octave 3 times above B-3. past that it reads into the
     // next finetune's table, we don't copy that
-    return table[TOP_OCTAVE + index % NOTES_PER_OCTAVE as usize];
+    return Period(table[TOP_OCTAVE + index % NOTES_PER_OCTAVE as usize]);
 }
 
 #[cfg(test)]
@@ -243,50 +303,50 @@ mod tests {
 
     #[test]
     fn finetune_zero() {
-        assert_eq!(note_period(1, 0, 0), 856);
-        assert_eq!(note_period(13, 0, 0), 428);
-        assert_eq!(note_period(25, 0, 0), 214);
-        assert_eq!(note_period(36, 0, 0), 113);
+        assert_eq!(note_period(1, 0, 0), Period(856));
+        assert_eq!(note_period(13, 0, 0), Period(428));
+        assert_eq!(note_period(25, 0, 0), Period(214));
+        assert_eq!(note_period(36, 0, 0), Period(113));
     }
 
     #[test]
     fn finetune_table() {
-        assert_eq!(note_period(1, 0, -8), 907);
-        assert_eq!(note_period(1, 0, 1), 850);
-        assert_eq!(note_period(1, 0, 7), 814);
+        assert_eq!(note_period(1, 0, -8), Period(907));
+        assert_eq!(note_period(1, 0, 1), Period(850));
+        assert_eq!(note_period(1, 0, 7), Period(814));
     }
 
     #[test]
     fn transpose() {
-        assert_eq!(note_period(1, 12, 0), 428);
-        assert_eq!(note_period(13, -12, 0), 856);
+        assert_eq!(note_period(1, 12, 0), Period(428));
+        assert_eq!(note_period(13, -12, 0), Period(856));
     }
 
     #[test]
     fn low_notes() {
-        assert_eq!(note_period(0, 0, 0), 453);
-        assert_eq!(note_period(1, -13, 0), 453);
-        assert_eq!(note_period(1, -25, 0), 453);
+        assert_eq!(note_period(0, 0, 0), Period(453));
+        assert_eq!(note_period(1, -13, 0), Period(453));
+        assert_eq!(note_period(1, -25, 0), Period(453));
     }
 
     #[test]
     fn high_notes_fold() {
-        assert_eq!(note_period(37, 0, 0), 214);
-        assert_eq!(note_period(48, 0, 0), 113);
-        assert_eq!(note_period(61, 0, 0), 214);
+        assert_eq!(note_period(37, 0, 0), Period(214));
+        assert_eq!(note_period(48, 0, 0), Period(113));
+        assert_eq!(note_period(61, 0, 0), Period(214));
     }
 
     #[test]
     fn past_last_index() {
         // D#-6, looked up as D#-5
-        assert_eq!(note_period(64, 0, 0), 180);
+        assert_eq!(note_period(64, 0, 0), Period(180));
     }
 
     #[test]
     fn transpose_wraps() {
         // 127 + 2 wraps to -127, then octaves up to E-1
 
-        assert_eq!(note_period(127, 2, 0), 678);
+        assert_eq!(note_period(127, 2, 0), Period(678));
     }
 
     #[test]
@@ -297,49 +357,49 @@ mod tests {
             sample_note(1, 0, 0, Five),
             SampleNote {
                 copy: 4,
-                period: 428
+                period: Period(428)
             }
         );
         assert_eq!(
             sample_note(49, 0, 0, Five),
             SampleNote {
                 copy: 1,
-                period: 214
+                period: Period(214)
             }
         );
         assert_eq!(
             sample_note(61, 0, 0, Five),
             SampleNote {
                 copy: 0,
-                period: 214
+                period: Period(214)
             }
         );
         assert_eq!(
             sample_note(1, 0, 0, Three),
             SampleNote {
                 copy: 2,
-                period: 856
+                period: Period(856)
             }
         );
         assert_eq!(
             sample_note(61, 0, 0, Three),
             SampleNote {
                 copy: 0,
-                period: 214
+                period: Period(214)
             }
         );
         assert_eq!(
             sample_note(13, 0, 0, Seven),
             SampleNote {
                 copy: 5,
-                period: 428
+                period: Period(428)
             }
         );
         assert_eq!(
             sample_note(14, 0, 0, Two),
             SampleNote {
                 copy: 1,
-                period: 404
+                period: Period(404)
             }
         );
         // plain samples only ever play copy 0
@@ -347,7 +407,7 @@ mod tests {
             sample_note(13, 0, 0, One),
             SampleNote {
                 copy: 0,
-                period: 428
+                period: Period(428)
             }
         );
     }
@@ -387,39 +447,93 @@ mod tests {
             sample_note(1, 0, 0, ExtraLow),
             SampleNote {
                 copy: 0,
-                period: 3424
+                period: Period(3424)
             }
         );
         assert_eq!(
             sample_note(13, 0, 0, ExtraLow),
             SampleNote {
                 copy: 0,
-                period: 1712
+                period: Period(1712)
             }
         );
         assert_eq!(
             sample_note(25, 0, 0, ExtraLow),
             SampleNote {
                 copy: 0,
-                period: 856
+                period: Period(856)
             }
         );
         assert_eq!(
             sample_note(37, 0, 0, ExtraLow),
             SampleNote {
                 copy: 0,
-                period: 428
+                period: Period(428)
             }
         );
     }
 
     #[test]
     fn notes_from_periods() {
-        assert_eq!(period_note(428), Some(13));
-        assert_eq!(period_note(285), Some(20));
-        assert_eq!(period_note(430), None);
-        assert_eq!(nearest_period_note(430), 13);
-        assert_eq!(nearest_period_note(4000), 1);
-        assert_eq!(nearest_period_note(1), 36);
+        assert_eq!(period_note(Period(428)), Some(13));
+        assert_eq!(period_note(Period(285)), Some(20));
+        assert_eq!(period_note(Period(430)), None);
+        assert_eq!(nearest_period_note(Period(430)), 13);
+        assert_eq!(nearest_period_note(Period(4000)), 1);
+        assert_eq!(nearest_period_note(Period(1)), 36);
+    }
+
+    #[test]
+    fn frequency_is_the_clock_over_the_period() {
+        let pal = Period(428).frequency(&AmigaClock::PAL);
+        assert!((pal - 8287.14).abs() < 0.01, "{pal}");
+        let ntsc = Period(428).frequency(&AmigaClock::NTSC);
+        assert!((ntsc - 8363.42).abs() < 0.01, "{ntsc}");
+        assert_eq!(Period(0).frequency(&AmigaClock::PAL), 0.0);
+    }
+
+    #[test]
+    fn frequency_round_trips() {
+        for clock in [AmigaClock::PAL, AmigaClock::NTSC] {
+            for period in [113, 428, 856, 3424, u16::MAX] {
+                let hertz = Period(period).frequency(&clock);
+                assert_eq!(Period::from_frequency(hertz, &clock), Period(period));
+            }
+        }
+    }
+
+    #[test]
+    fn from_frequency_clamps() {
+        let clock = AmigaClock::PAL;
+        assert_eq!(Period::from_frequency(0.0, &clock), Period(u16::MAX));
+        assert_eq!(Period::from_frequency(1.0, &clock), Period(u16::MAX));
+        assert_eq!(Period::from_frequency(f64::MAX, &clock), Period(0));
+    }
+
+    #[test]
+    fn sliding_stops_at_the_ends() {
+        assert_eq!(Period(428).slid_by(-16), Period(412));
+        assert_eq!(Period(428).slid_by(i32::MIN), Period(0));
+        assert_eq!(Period(428).slid_by(i32::MAX), Period(u16::MAX));
+        assert_eq!(Period(5).slid_by(-10), Period(0));
+    }
+
+    #[test]
+    fn clamping_to_the_note_range() {
+        assert_eq!(Period(5).clamp_to_range(), Period::SHORTEST);
+        assert_eq!(Period(4000).clamp_to_range(), Period::LONGEST);
+        assert_eq!(Period(428).clamp_to_range(), Period(428));
+        assert_eq!(
+            (Period::SHORTEST, Period::LONGEST),
+            (Period(113), Period(856))
+        );
+    }
+
+    #[test]
+    fn moving_toward_a_target_stops_on_it() {
+        assert_eq!(Period(428).moved_toward(Period(214), 100), Period(328));
+        assert_eq!(Period(228).moved_toward(Period(214), 100), Period(214));
+        assert_eq!(Period(428).moved_toward(Period(500), 100), Period(500));
+        assert_eq!(Period(428).moved_toward(Period(428), 9), Period(428));
     }
 }

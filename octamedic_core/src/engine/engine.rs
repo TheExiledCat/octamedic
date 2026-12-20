@@ -8,7 +8,7 @@ use mmd::mmd::module::SONG_TRACKS;
 
 use super::{
     handle::{EngineCommand, EngineStatus},
-    period::{SampleNote, sample_note},
+    period::{Period, SampleNote, sample_note},
 };
 use crate::{
     amiga::{
@@ -16,20 +16,24 @@ use crate::{
         paula::{PaulaRenderer, PaulaWrite, PlayerMode, Renderer, SILENCE},
     },
     data::{
-        command::SET_VOLUME,
-        instrument::{InstrumentId, MAX_INSTRUMENT_VOLUME, OctamedicInstrument, OctamedicSample},
+        command::{MidiAction, SampledAction, actions},
+        instrument::{
+            InstrumentId, MAX_INSTRUMENT_VOLUME, MIDI_CHANNELS, OctamedicInstrument,
+            OctamedicSample,
+        },
         note::OctamedicNote,
         pattern::{MAX_TRACKS, OctamedicPattern, OctamedicPatternTrack, PatternId},
-        tempo::OctamedicTempo,
+        tempo::{MAX_TICKS_PER_LINE, OctamedicTempo},
         volume::volume_from_argument,
     },
     midi::{
-        ALL_NOTES_OFF, CLOCK, MAX_OFFSET_MS, MIDI_CONTINUE, MIDI_NOTE_BEFORE_C1, MIDI_START,
-        MIDI_STOP, MidiSink, song_position,
+        ALL_NOTES_OFF, BENDER_CENTRE, BENDER_MAX, CHANNEL_PRESSURE, CLOCK, CONTROL_CHANGE,
+        MAX_DATA, MAX_OFFSET_MS, MIDI_CONTINUE, MIDI_NOTE_BEFORE_C1, MIDI_START, MIDI_STOP,
+        MidiSink, NOTE_OFF, NOTE_ON, PITCH_BENDER, song_position,
     },
 };
 
-pub const MAX_NOTE: u8 = 0x7F;
+pub const MAX_NOTE: u8 = MAX_DATA;
 
 // a channel past the tracks for previews and the sample editor, so they leave the song's alone
 const PREVIEW_CHANNEL: usize = MAX_TRACKS;
@@ -114,11 +118,14 @@ pub struct OctamedicEngine {
     renderer: Box<dyn Renderer>,
     // last instrument per track, for notes with no instrument number
     track_instruments: [Option<InstrumentId>; MAX_TRACKS],
-    // the instrument each channel's voice was last started with, None for a preview
-    voices: [Option<InstrumentId>; MAX_TRACKS + 1],
+    voices: [Voice; MAX_TRACKS + 1],
     // before track and master volume
     note_volumes: [u8; MAX_TRACKS],
     holds: [Hold; MAX_TRACKS],
+    line_effects: [LineEffect; MAX_TRACKS],
+    secondary_tempo: Option<u8>,
+    // set by a line's command, which stops the song once the line has played
+    stop_after_line: bool,
     active_instrument: Option<InstrumentId>,
 }
 
@@ -182,9 +189,12 @@ impl OctamedicEngine {
             clock_pulses_owed: 0.0,
             renderer,
             track_instruments: [None; MAX_TRACKS],
-            voices: [None; MAX_TRACKS + 1],
+            voices: [Voice::default(); MAX_TRACKS + 1],
             note_volumes: [0; MAX_TRACKS],
             holds: [Hold::default(); MAX_TRACKS],
+            line_effects: [LineEffect::default(); MAX_TRACKS],
+            secondary_tempo: None,
+            stop_after_line: false,
             active_instrument: None,
         };
     }
@@ -233,8 +243,8 @@ impl OctamedicEngine {
         self.send_pending_now();
         for track in 0..MAX_TRACKS {
             if let Some(sounding) = self.midi_notes[track].take() {
-                self.send_now(&[0x80 | sounding.channel, sounding.note, 0]);
-                self.send_now(&[0xB0 | sounding.channel, ALL_NOTES_OFF, 0]);
+                self.send_now(&[NOTE_OFF | sounding.channel, sounding.note, 0]);
+                self.send_now(&[CONTROL_CHANGE | sounding.channel, ALL_NOTES_OFF, 0]);
             }
         }
         self.midi_output = output;
@@ -300,7 +310,7 @@ impl OctamedicEngine {
     fn publish_sample_position(&self) {
         let position = self.active_instrument.and_then(|active| {
             return (0..=PREVIEW_CHANNEL)
-                .filter(|&channel| self.voices[channel] == Some(active))
+                .filter(|&channel| self.voices[channel].instrument == Some(active))
                 .find_map(|channel| self.renderer.sample_position(channel));
         });
         self.status.set_sample_position(position);
@@ -332,7 +342,10 @@ impl OctamedicEngine {
             EngineCommand::SetSequence { sequence } => self.sequence = sequence,
             EngineCommand::QueueSequenceIndex(index) => self.queued_sequence_index = index,
             EngineCommand::SetInstrument { id, instrument } => self.set_instrument(id, instrument),
-            EngineCommand::SetTempo(tempo) => self.tempo = tempo,
+            EngineCommand::SetTempo(tempo) => {
+                self.tempo = tempo;
+                self.secondary_tempo = None;
+            }
             EngineCommand::SetMachine(machine) => {
                 self.machine = machine;
                 self.renderer.set_clock(machine);
@@ -369,15 +382,15 @@ impl OctamedicEngine {
                 note,
                 instrument,
             } => {
-                if self.note_on(track, note, Some(instrument), None) {
+                if self.note_on(track, NoteOn::new(note, Some(instrument))) {
                     self.report_note(track, note);
                 }
             }
             EngineCommand::ReleaseNote { track } => self.release(track),
             EngineCommand::Preview(Some((sample, note))) => {
                 let played = sample_note(note.value, 0, 0, sample.octaves);
-                self.trigger(PREVIEW_CHANNEL, sample, played, self.preview_volume);
-                self.voices[PREVIEW_CHANNEL] = None;
+                self.trigger(PREVIEW_CHANNEL, sample, played, self.preview_volume, 0);
+                self.voices[PREVIEW_CHANNEL].instrument = None;
             }
             EngineCommand::Preview(None) => self.release(PREVIEW_CHANNEL),
             EngineCommand::SetActiveInstrument(instrument) => {
@@ -464,6 +477,7 @@ impl OctamedicEngine {
         self.clock = Some(Clock { tick: 0 });
         self.frames_until_tick = 0.0;
         self.clock_pulses_owed = 0.0;
+        self.secondary_tempo = None;
         if self.send_sync {
             self.send_start(mode);
         }
@@ -566,10 +580,17 @@ impl OctamedicEngine {
         self.mode = PlayMode::Paused;
         self.status.set_play_mode(PlayMode::Paused);
         self.release_all();
+        self.line_effects = [LineEffect::default(); MAX_TRACKS];
+        self.secondary_tempo = None;
+        for track in 0..MAX_TRACKS {
+            if self.voices[track].bender != BENDER_CENTRE {
+                self.set_bender(track, BENDER_CENTRE);
+            }
+        }
         if was_playing {
             // every channel, not only the ones that had notes
-            for channel in 0..crate::data::instrument::MIDI_CHANNELS {
-                self.send_midi(&[0xB0 | channel, ALL_NOTES_OFF, 0]);
+            for channel in 0..MIDI_CHANNELS {
+                self.send_midi(&[CONTROL_CHANGE | channel, ALL_NOTES_OFF, 0]);
             }
         }
     }
@@ -582,12 +603,10 @@ impl OctamedicEngine {
     }
 
     fn ticks_per_line(&self) -> u32 {
-        /* return self
-        .effect_command_handler
-        .speed()
-        .unwrap_or(self.tempo.ticks_per_line)
-        .max(1); */
-        return self.tempo.ticks_per_line.max(1) as u32;
+        return self
+            .secondary_tempo
+            .unwrap_or(self.tempo.ticks_per_line)
+            .max(1) as u32;
     }
 
     fn frames_per_tick(&self) -> f64 {
@@ -634,7 +653,11 @@ impl OctamedicEngine {
         if tick == 0 {
             self.play_row();
         }
-        // todo effects
+        if tick > 0 {
+            for track in 0..MAX_TRACKS {
+                self.run_effects(track, tick);
+            }
+        }
     }
 
     fn update_hold(&mut self, track: usize) {
@@ -732,28 +755,218 @@ impl OctamedicEngine {
                 continue;
             };
             let instrument = (line.instrument_id.0 != 0).then_some(line.instrument_id);
+            let (sampled, midi) = actions(line.command_id.0, line.command_value);
+            self.line_effects[track] = LineEffect {
+                sampled,
+                midi,
+                argument: line.command_value,
+                note: line.note.value,
+            };
             let mut triggered = false;
             if line.note.value != 0 {
-                let volume = (line.command_id.0 == SET_VOLUME)
-                    .then(|| volume_from_argument(line.command_value, self.volumes_hex));
-                triggered = self.note_on(track, line.note, instrument, volume);
+                let mut start = NoteOn::new(line.note, instrument);
+                if sampled == Some(SampledAction::SampleOffset) {
+                    start.start_offset = line.command_value as usize * SAMPLE_OFFSET_STEP;
+                }
+                if sampled == Some(SampledAction::SetVolume) {
+                    start.volume = Some(volume_from_argument(line.command_value, self.volumes_hex));
+                }
+                start.plays_sample = !matches!(
+                    sampled,
+                    Some(SampledAction::Portamento | SampledAction::SetPitch)
+                );
+                triggered = self.note_on(track, start);
             } else if let Some(id) = instrument {
                 self.hold_symbol(track, id);
             }
-            self.apply_effects(track, line);
+            self.run_effects(track, 0);
             // after the effects, so the meter shows a volume command on the note's line
             if triggered {
                 self.report_note(track, line.note);
             }
             self.holds[track].paused = self.next_line_has_hold_symbol(track);
         }
+        if self.stop_after_line {
+            self.stop_after_line = false;
+            self.stop();
+        }
     }
 
-    // after the line's note, so they act on it
-    fn apply_effects(&mut self, track: usize, cell: OctamedicPatternTrack) {
-        if cell.command_id.0 == SET_VOLUME {
-            self.set_volume(track, cell.command_value);
+    // after the line's note, so they act on it. STS (skip the first tick) isn't here yet
+    fn run_effects(&mut self, track: usize, tick: u32) {
+        let line = self.line_effects[track];
+        if tick == 0 {
+            self.run_once(track, line);
         }
+        self.run_each_tick(track, line);
+    }
+
+    fn run_once(&mut self, track: usize, line: LineEffect) {
+        let LineEffect {
+            sampled,
+            midi,
+            argument,
+            note,
+        } = line;
+        match sampled {
+            Some(SampledAction::SetVolume) => self.set_volume(track, argument),
+            Some(SampledAction::SecondaryTempo) => {
+                if (1..=MAX_TICKS_PER_LINE).contains(&argument) {
+                    self.secondary_tempo = Some(argument);
+                }
+            }
+            Some(SampledAction::FilterOff) => self.renderer.set_filter(false),
+            Some(SampledAction::FilterOn) => self.renderer.set_filter(true),
+            Some(SampledAction::SetPitch) => self.set_pitch(track, note),
+            Some(SampledAction::Portamento) => self.set_portamento(track, argument, note),
+            Some(SampledAction::StopNote) => self.release_voice(track),
+            Some(SampledAction::StopSong) => self.stop_after_line = true,
+            _ => {}
+        }
+        match midi {
+            Some(MidiAction::StopNote) => self.end_midi_note(track),
+            Some(MidiAction::ChannelPressure) => {
+                self.send_track_midi(track, CHANNEL_PRESSURE, &[argument.min(MAX_DATA)]);
+            }
+            Some(MidiAction::SetBender) => {
+                self.set_bender(track, bender_from_argument(argument));
+            }
+            Some(MidiAction::BenderUp | MidiAction::BenderDown) if argument == 0 => {
+                self.set_bender(track, BENDER_CENTRE);
+            }
+            _ => {}
+        }
+    }
+
+    fn run_each_tick(&mut self, track: usize, line: LineEffect) {
+        let argument = line.argument;
+        match line.sampled {
+            Some(SampledAction::SlideUp) => self.slide_period(track, -(argument as i32)),
+            Some(SampledAction::SlideDown) => self.slide_period(track, argument as i32),
+            Some(SampledAction::VolumeSlide) => self.slide_volume(track, argument),
+            Some(SampledAction::Portamento) => self.slide_to_target(track),
+            _ => {}
+        }
+        match line.midi {
+            Some(MidiAction::BenderUp) => self.bend(track, argument, true),
+            Some(MidiAction::BenderDown) => self.bend(track, argument, false),
+            _ => {}
+        }
+    }
+
+    fn set_period(&mut self, track: usize, period: Period) {
+        self.voices[track].period = Some(period);
+        self.write(track, PaulaWrite::Period(period));
+    }
+
+    fn slide_period(&mut self, track: usize, change: i32) {
+        let Some(period) = self.voices[track].period else {
+            return;
+        };
+        if change == 0 {
+            return;
+        }
+        self.set_period(track, period.slid_by(change).clamp_to_range());
+    }
+
+    // the hold running out ends the note, which a slide doesn't bring back
+    fn slide_volume(&mut self, track: usize, argument: u8) {
+        if self.holds[track].ended {
+            return;
+        }
+        let (up, down) = (argument >> 4, argument & 0x0F);
+        let volume = self.note_volumes[track];
+        let volume = if up != 0 {
+            volume.saturating_add(up).min(MAX_INSTRUMENT_VOLUME)
+        } else {
+            volume.saturating_sub(down)
+        };
+        self.set_note_volume(track, volume);
+    }
+
+    // the line's note is only where to slide to
+    fn set_portamento(&mut self, track: usize, speed: u8, note: u8) {
+        if self.voices[track].period.is_none() {
+            return;
+        }
+        if speed != 0 {
+            self.voices[track].portamento_speed = speed;
+        }
+        if let Some(target) = self.note_period(track, note) {
+            self.voices[track].target = Some(target);
+        }
+    }
+
+    fn slide_to_target(&mut self, track: usize) {
+        let state = self.voices[track];
+        let (Some(period), Some(target)) = (state.period, state.target) else {
+            return;
+        };
+        let speed = state.portamento_speed as u16;
+        self.set_period(track, period.moved_toward(target, speed));
+    }
+
+    // also where a portamento on the following lines slides to
+    fn set_pitch(&mut self, track: usize, note: u8) {
+        if self.voices[track].period.is_none() {
+            return;
+        }
+        if let Some(period) = self.note_period(track, note) {
+            self.set_period(track, period);
+            self.voices[track].target = Some(period);
+        }
+    }
+
+    // the period the track's instrument plays the note at
+    fn note_period(&self, track: usize, note: u8) -> Option<Period> {
+        if note == 0 || note > MAX_NOTE {
+            return None;
+        }
+        let instrument = self.instrument(self.track_instruments[track]?)?;
+        let sample = instrument.sample()?;
+        let transpose = instrument.transpose.wrapping_add(self.global_transpose);
+        return Some(sample_note(note, transpose, instrument.finetune, sample.octaves).period);
+    }
+
+    // a new note doesn't reset the bender
+    fn bend(&mut self, track: usize, argument: u8, up: bool) {
+        if argument == 0 {
+            return;
+        }
+        let step = argument as u16 * BENDER_STEP;
+        let bender = self.voices[track].bender;
+        let bender = if up {
+            (bender + step).min(BENDER_MAX)
+        } else {
+            bender.saturating_sub(step)
+        };
+        self.set_bender(track, bender);
+    }
+
+    fn set_bender(&mut self, track: usize, bender: u16) {
+        self.voices[track].bender = bender;
+        self.send_track_midi(
+            track,
+            PITCH_BENDER,
+            &[(bender & MAX_DATA as u16) as u8, (bender >> 7) as u8],
+        );
+    }
+
+    // on the channel of the track's instrument
+    fn send_track_midi(&mut self, track: usize, status: u8, data: &[u8]) {
+        if self.is_muted(track) || self.midi_output.is_none() {
+            return;
+        }
+        let Some(channel) = self.track_instruments[track]
+            .and_then(|id| self.instrument(id))
+            .and_then(|instrument| instrument.midi.channel)
+        else {
+            return;
+        };
+        let mut bytes = [0; MAX_MIDI_BYTES];
+        bytes[0] = status | wire_channel(channel);
+        bytes[1..=data.len()].copy_from_slice(data);
+        self.send_midi(&bytes[..=data.len()]);
     }
 
     // lasts until the track's next note with an instrument number or -|-, or stop. once a hold
@@ -810,13 +1023,14 @@ impl OctamedicEngine {
     }
 
     // whether a note started
-    fn note_on(
-        &mut self,
-        track: usize,
-        note: OctamedicNote,
-        instrument_number: Option<InstrumentId>,
-        line_volume: Option<u8>,
-    ) -> bool {
+    fn note_on(&mut self, track: usize, start: NoteOn) -> bool {
+        let NoteOn {
+            note,
+            instrument: instrument_number,
+            volume: line_volume,
+            plays_sample,
+            start_offset,
+        } = start;
         if track >= MAX_TRACKS || note.value == 0 || note.value > MAX_NOTE {
             return false;
         }
@@ -847,14 +1061,17 @@ impl OctamedicEngine {
             let volume = line_volume.unwrap_or(self.note_volumes[track]);
             self.start_midi_note(track, channel, midi_note, volume, suppress_off);
         }
+        if !plays_sample {
+            return false;
+        }
         let Some(sample) = sample else {
             self.write(track, PaulaWrite::DmaOff);
             return false;
         };
         let played = sample_note(note.value, transpose, finetune, sample.octaves);
         let volume = self.mixed_volume(track, self.note_volumes[track]);
-        self.trigger(track, sample, played, volume);
-        self.voices[track] = instrument_id;
+        self.trigger(track, sample, played, volume, start_offset);
+        self.voices[track].instrument = instrument_id;
         return true;
     }
 
@@ -863,7 +1080,7 @@ impl OctamedicEngine {
         if self.is_muted(track) {
             return;
         }
-        let instrument = self.voices[track].map_or(0, |id| id.0);
+        let instrument = self.voices[track].instrument.map_or(0, |id| id.0);
         let volume = self.mixed_volume(track, self.note_volumes[track]);
         self.status
             .note_triggered(track, note.value, instrument, volume);
@@ -877,6 +1094,7 @@ impl OctamedicEngine {
         sample: Arc<OctamedicSample>,
         played: SampleNote,
         volume: u8,
+        start_offset: usize,
     ) {
         let copy = sample.octave_copy(played.copy);
         let repeat_range = match self.player_mode {
@@ -895,22 +1113,27 @@ impl OctamedicEngine {
                     len: repeat.len(),
                 },
             ),
-            None => (
-                copy.data.end,
-                PaulaWrite::Sample {
-                    sample: SILENCE.clone(),
-                    start: 0,
-                    len: SILENCE.data.len(),
-                },
-            ),
+            None => (copy.data.end, silence()),
         };
+        // an offset past the end of what plays leaves only silence
+        let start = copy.data.start + start_offset;
+        let (first, repeat) = if start < end {
+            (
+                PaulaWrite::Sample {
+                    sample,
+                    start,
+                    len: end - start,
+                },
+                repeat,
+            )
+        } else {
+            (silence(), silence())
+        };
+        self.voices[channel].period = Some(played.period);
+        self.voices[channel].target = None;
         let writes = [
             PaulaWrite::DmaOff,
-            PaulaWrite::Sample {
-                sample,
-                start: copy.data.start,
-                len: end - copy.data.start,
-            },
+            first,
             PaulaWrite::Period(played.period),
             PaulaWrite::Volume(volume),
             PaulaWrite::DmaOn,
@@ -945,16 +1168,12 @@ impl OctamedicEngine {
             PaulaWrite::Period(period),
             PaulaWrite::Volume(MAX_INSTRUMENT_VOLUME),
             PaulaWrite::DmaOn,
-            PaulaWrite::Sample {
-                sample: SILENCE.clone(),
-                start: 0,
-                len: SILENCE.data.len(),
-            },
+            silence(),
         ];
         for write in writes {
             self.write(PREVIEW_CHANNEL, write);
         }
-        self.voices[PREVIEW_CHANNEL] = Some(instrument);
+        self.voices[PREVIEW_CHANNEL].instrument = Some(instrument);
     }
 
     fn send_midi(&mut self, bytes: &[u8]) {
@@ -982,11 +1201,11 @@ impl OctamedicEngine {
         if self.is_muted(track) || self.midi_output.is_none() {
             return;
         }
-        let note = note.clamp(0, 127) as u8;
-        let velocity = (volume as u32 * 127 / MAX_INSTRUMENT_VOLUME as u32).clamp(1, 127) as u8;
-        // channels are 1 to 16 here and 0 to 15 on the wire
-        let channel = channel.saturating_sub(1).min(15);
-        self.send_midi(&[0x90 | channel, note, velocity]);
+        let note = note.clamp(0, MAX_DATA as i32) as u8;
+        let velocity = (volume as u32 * MAX_DATA as u32 / MAX_INSTRUMENT_VOLUME as u32)
+            .clamp(1, MAX_DATA as u32) as u8;
+        let channel = wire_channel(channel);
+        self.send_midi(&[NOTE_ON | channel, note, velocity]);
         if let Some(sounding) = self.midi_notes.get_mut(track) {
             *sounding = Some(SoundingMidiNote {
                 channel,
@@ -1001,7 +1220,7 @@ impl OctamedicEngine {
             return;
         };
         if !sounding.suppress_off {
-            self.send_midi(&[0x80 | sounding.channel, sounding.note, 0]);
+            self.send_midi(&[NOTE_OFF | sounding.channel, sounding.note, 0]);
         }
     }
 
@@ -1012,6 +1231,10 @@ impl OctamedicEngine {
 
     fn release_voice(&mut self, track: usize) {
         self.write(track, PaulaWrite::DmaOff);
+        if let Some(voice) = self.voices.get_mut(track) {
+            voice.period = None;
+            voice.target = None;
+        }
         if let Some(hold) = self.holds.get_mut(track) {
             *hold = Hold::default();
         }
@@ -1031,6 +1254,89 @@ impl OctamedicEngine {
         for channel in 0..=PREVIEW_CHANNEL {
             self.release(channel);
         }
+    }
+}
+
+const SAMPLE_OFFSET_STEP: usize = 256;
+const BENDER_STEP: u16 = 8;
+
+// channels are 1 to 16 here and 0 to 15 on the wire
+fn wire_channel(channel: u8) -> u8 {
+    return channel.saturating_sub(1).min(MIDI_CHANNELS - 1);
+}
+
+fn silence() -> PaulaWrite {
+    return PaulaWrite::Sample {
+        sample: SILENCE.clone(),
+        start: 0,
+        len: SILENCE.data.len(),
+    };
+}
+
+// 80 to FF are negative, 00 the centre
+fn bender_from_argument(argument: u8) -> u16 {
+    let value = argument as i8 as i32;
+    let bender = if value >= 0 {
+        BENDER_CENTRE as i32 + value * (BENDER_MAX - BENDER_CENTRE) as i32 / MAX_DATA as i32
+    } else {
+        BENDER_CENTRE as i32 + value * (BENDER_CENTRE as i32 / 128)
+    };
+    return bender as u16;
+}
+
+struct NoteOn {
+    note: OctamedicNote,
+    instrument: Option<InstrumentId>,
+    volume: Option<u8>,
+    // false to leave the sample voice alone, with the note only sent to MIDI
+    plays_sample: bool,
+    // bytes into the played octave copy
+    start_offset: usize,
+}
+
+impl NoteOn {
+    fn new(note: OctamedicNote, instrument: Option<InstrumentId>) -> Self {
+        return Self {
+            note,
+            instrument,
+            volume: None,
+            plays_sample: true,
+            start_offset: 0,
+        };
+    }
+}
+
+// the line's command, which a track only has until its next line
+#[derive(Clone, Copy, Default)]
+struct LineEffect {
+    sampled: Option<SampledAction>,
+    midi: Option<MidiAction>,
+    argument: u8,
+    note: u8,
+}
+
+// what outlasts a line on a channel
+#[derive(Clone, Copy)]
+struct Voice {
+    // the instrument it was last started with, None for a preview
+    instrument: Option<InstrumentId>,
+    // None until a note has played
+    period: Option<Period>,
+    // where a portamento slides to
+    target: Option<Period>,
+    portamento_speed: u8,
+    bender: u16,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        return Self {
+            instrument: None,
+            period: None,
+            target: None,
+            portamento_speed: 0,
+            bender: BENDER_CENTRE,
+        };
     }
 }
 
@@ -1106,10 +1412,10 @@ mod tests {
     use super::*;
     use crate::{
         data::{
-            command::CommandId,
+            command::{CommandId, SET_VOLUME},
             instrument::{InstrumentKind, SampleOctaves},
         },
-        engine::period::note_period,
+        engine::period::{Period, note_period},
     };
 
     const SAMPLE_RATE: u32 = 1000;
@@ -1270,11 +1576,16 @@ mod tests {
     #[derive(Clone, Default)]
     struct Recorder {
         writes: Arc<Mutex<Vec<(usize, PaulaWrite)>>>,
+        filters: Arc<Mutex<Vec<bool>>>,
     }
 
     impl Renderer for Recorder {
         fn write(&mut self, channel: usize, write: PaulaWrite) {
             self.writes.lock().unwrap().push((channel, write));
+        }
+
+        fn set_filter(&mut self, on: bool) {
+            self.filters.lock().unwrap().push(on);
         }
 
         fn render(&mut self, _out: &mut [f32], _channels: usize) {}
@@ -1462,7 +1773,7 @@ mod tests {
                 ..
             }
         )));
-        assert!(writes.contains(&PaulaWrite::Period(856)));
+        assert!(writes.contains(&PaulaWrite::Period(Period(856))));
     }
 
     #[test]
@@ -1477,7 +1788,7 @@ mod tests {
                 ..
             }
         )));
-        assert!(writes.contains(&PaulaWrite::Period(214)));
+        assert!(writes.contains(&PaulaWrite::Period(Period(214))));
     }
 
     #[test]
@@ -1494,7 +1805,7 @@ mod tests {
                     start: 0,
                     len: 4,
                 },
-                PaulaWrite::Period(428),
+                PaulaWrite::Period(Period(428)),
                 PaulaWrite::Volume(64),
                 PaulaWrite::DmaOn,
                 PaulaWrite::Sample {
@@ -1516,9 +1827,9 @@ mod tests {
                     _ => None,
                 })
         };
-        assert_eq!(period(1), Some(856));
-        assert_eq!(period(13), Some(428));
-        assert_eq!(period(25), Some(214));
+        assert_eq!(period(1), Some(Period(856)));
+        assert_eq!(period(13), Some(Period(428)));
+        assert_eq!(period(25), Some(Period(214)));
     }
 
     #[test]
@@ -1580,14 +1891,14 @@ mod tests {
     fn finetune() {
         let mut tuned = instrument();
         tuned.finetune = -8;
-        let periods: Vec<u16> = note_writes(tuned, 13)
+        let periods: Vec<Period> = note_writes(tuned, 13)
             .into_iter()
             .filter_map(|write| match write {
                 PaulaWrite::Period(period) => Some(period),
                 _ => None,
             })
             .collect();
-        assert_eq!(periods, vec![453]);
+        assert_eq!(periods, vec![Period(453)]);
     }
 
     #[test]
@@ -1977,7 +2288,7 @@ mod tests {
     #[test]
     fn a_jump_keeps_held_notes_sounding() {
         let (mut engine, commands, status) = jump_engine(false);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
         for (pattern, row) in [(PatternId(0), 5), (PatternId(1), 3)] {
             commands
                 .send(EngineCommand::Jump {
@@ -1988,7 +2299,7 @@ mod tests {
                 .unwrap();
             let out = run(&mut engine, 50);
             assert_eq!((status.pattern(), status.row()), (pattern.0 as usize, row));
-            assert!(engine.voices[0].is_some());
+            assert!(engine.voices[0].instrument.is_some());
             assert!(engine.track_instruments[0].is_some());
             assert!(out.iter().all(|&sample| sample != 0.0));
         }
@@ -2064,7 +2375,7 @@ mod tests {
             (1, 1, 2)
         );
         assert_eq!(status.play_mode(), PlayMode::SongLoop);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
     }
 
     fn switch_engine(
@@ -2146,10 +2457,10 @@ mod tests {
     #[test]
     fn a_block_switch_keeps_held_notes_sounding() {
         let (mut engine, commands, _, _) = switch_engine(false);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
         switch_to(&commands, 0, 1);
         let out = run(&mut engine, 20);
-        assert!(engine.voices[0].is_some());
+        assert!(engine.voices[0].instrument.is_some());
         assert!(engine.track_instruments[0].is_some());
         assert!(out.iter().all(|&sample| sample != 0.0));
     }
@@ -2836,6 +3147,509 @@ mod tests {
     }
 
     const FULL_VOLUME: u8 = MAX_INSTRUMENT_VOLUME;
+
+    // (line, note, command, argument) on track 0, with the instrument in slot 1
+    type EffectLine = (usize, u8, u8, u8);
+
+    fn effect_pattern(lines: &[EffectLine]) -> OctamedicPattern {
+        let mut block = pattern(16, &[]);
+        for &(line, note, command, argument) in lines {
+            let track = &mut block.lines[line].tracks[0];
+            track.note.value = note;
+            if note != 0 {
+                track.instrument_id = InstrumentId(1);
+            }
+            track.command_id = CommandId(command);
+            track.command_value = argument;
+        }
+        return block;
+    }
+
+    fn start_lines(commands: &Sender<EngineCommand>, lines: &[EffectLine], ticks_per_line: u8) {
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(0),
+                pattern: Arc::new(effect_pattern(lines)),
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::SetTempo(tempo(ticks_per_line)))
+            .unwrap();
+        commands
+            .send(EngineCommand::PlayPattern {
+                pattern: PatternId(0),
+                row: 0,
+                looping: false,
+            })
+            .unwrap();
+    }
+
+    // channel 0's writes in each tick
+    fn sampled_ticks(
+        configure: impl FnOnce(&mut OctamedicInstrument),
+        lines: &[EffectLine],
+        ticks_per_line: u8,
+        ticks: usize,
+    ) -> Vec<Vec<PaulaWrite>> {
+        let (mut engine, commands, recorder) = recording_engine();
+        let mut instrument = instrument();
+        configure(&mut instrument);
+        commands
+            .send(EngineCommand::SetInstrument {
+                id: InstrumentId(1),
+                instrument: Some(instrument),
+            })
+            .unwrap();
+        start_lines(&commands, lines, ticks_per_line);
+        return (0..ticks)
+            .map(|_| {
+                recorder.writes.lock().unwrap().clear();
+                run(&mut engine, 100);
+                channel_writes(&recorder, 0)
+            })
+            .collect();
+    }
+
+    // the period channel 0 has after each tick
+    fn periods(ticks: &[Vec<PaulaWrite>]) -> Vec<u16> {
+        let mut period = 0;
+        return ticks
+            .iter()
+            .map(|writes| {
+                for write in writes {
+                    if let PaulaWrite::Period(written) = write {
+                        period = written.0;
+                    }
+                }
+                period
+            })
+            .collect();
+    }
+
+    // what the engine sent to the MIDI output in each tick, for an instrument on channel 1 in slot 1
+    fn midi_ticks(lines: &[EffectLine], ticks_per_line: u8, ticks: usize) -> Vec<Vec<Vec<u8>>> {
+        let (mut engine, commands, sent) = midi_engine(|instrument| {
+            instrument.midi.channel = Some(1);
+            instrument.kind = InstrumentKind::Empty;
+        });
+        start_lines(&commands, lines, ticks_per_line);
+        return (0..ticks)
+            .map(|_| {
+                run(&mut engine, 100);
+                sent.try_iter()
+                    .filter(|message| message[0] != MIDI_START)
+                    .collect()
+            })
+            .collect();
+    }
+
+    #[test]
+    fn slide_up_lowers_the_period_every_tick() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x01, 0x10)], 4, 4);
+        assert_eq!(periods(&ticks), [412, 396, 380, 364]);
+    }
+
+    #[test]
+    fn slide_up_stops_at_the_shortest_period() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x01, 0xFF)], 4, 4);
+        assert_eq!(periods(&ticks), [173, 113, 113, 113]);
+    }
+
+    #[test]
+    fn slide_up_by_nothing_does_nothing() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x01, 0x00)], 3, 3);
+        assert_eq!(periods(&ticks), [428, 428, 428]);
+    }
+
+    #[test]
+    fn slide_up_lasts_one_line() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x01, 0x10), (1, 0, 0, 0)], 2, 4);
+        assert_eq!(periods(&ticks), [412, 396, 396, 396]);
+    }
+
+    #[test]
+    fn slide_up_needs_a_note() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 0, 0x01, 0x10)], 3, 3);
+        assert!(
+            ticks
+                .iter()
+                .flatten()
+                .all(|write| !matches!(write, PaulaWrite::Period(_)))
+        );
+    }
+
+    #[test]
+    fn slide_down_raises_the_period_every_tick() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x02, 0x10)], 4, 4);
+        assert_eq!(periods(&ticks), [444, 460, 476, 492]);
+    }
+
+    #[test]
+    fn slide_down_stops_at_the_longest_period() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x02, 0xFF)], 4, 4);
+        assert_eq!(periods(&ticks), [683, 856, 856, 856]);
+    }
+
+    #[test]
+    fn bender_down_lowers_the_bender_every_tick() {
+        let ticks = midi_ticks(&[(0, 13, 0x02, 0x10)], 3, 3);
+        assert_eq!(ticks[0][1], [0xE0, 0x00, 0x3F]);
+        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x3E]]);
+        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x3D]]);
+    }
+
+    #[test]
+    fn bender_down_stops_at_the_bottom() {
+        let ticks = midi_ticks(&[(0, 13, 0x02, 0xFF)], 8, 8);
+        assert_eq!(ticks[3], [vec![0xE0, 0x20, 0x00]]);
+        assert_eq!(ticks[4], [vec![0xE0, 0x00, 0x00]]);
+        assert_eq!(ticks[7], [vec![0xE0, 0x00, 0x00]]);
+    }
+
+    #[test]
+    fn portamento_slides_to_the_notes_period_and_stops_there() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x50)];
+        let ticks = sampled_ticks(|_| {}, &lines, 4, 8);
+        assert_eq!(periods(&ticks), [428, 428, 428, 428, 348, 268, 214, 214]);
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0, 0), (1, 1, 0x03, 0x64)], 3, 6);
+        assert_eq!(periods(&ticks), [428, 428, 428, 528, 628, 728]);
+    }
+
+    #[test]
+    fn portamento_doesnt_play_its_note() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x50)];
+        let ticks = sampled_ticks(|_| {}, &lines, 4, 8);
+        for writes in &ticks[4..] {
+            assert!(
+                writes
+                    .iter()
+                    .all(|write| matches!(write, PaulaWrite::Period(_)))
+            );
+        }
+    }
+
+    #[test]
+    fn portamento_without_speed_uses_the_last_one_and_goes_on_without_a_note() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x03, 0x20), (2, 0, 0x03, 0x00)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 9);
+        assert_eq!(
+            periods(&ticks),
+            [428, 428, 428, 396, 364, 332, 300, 268, 236]
+        );
+    }
+
+    #[test]
+    fn portamento_follows_the_instruments_transpose() {
+        let lines = [(0, 13, 0, 0), (1, 1, 0x03, 0xFF)];
+        let ticks = sampled_ticks(|i| i.transpose = 12, &lines, 2, 4);
+        assert_eq!(periods(&ticks), [214, 214, 428, 428]);
+    }
+
+    #[test]
+    fn portamento_before_any_note_does_nothing() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x03, 0x10)], 3, 3);
+        assert!(
+            ticks
+                .iter()
+                .flatten()
+                .all(|write| !matches!(write, PaulaWrite::Period(_)))
+        );
+    }
+
+    #[test]
+    fn a_new_note_clears_the_portamento_target() {
+        let lines = [
+            (0, 13, 0, 0),
+            (1, 25, 0x03, 0x10),
+            (2, 13, 0, 0),
+            (3, 0, 0x03, 0x10),
+        ];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 8);
+        assert_eq!(periods(&ticks), [428, 428, 412, 396, 428, 428, 428, 428]);
+    }
+
+    #[test]
+    fn set_bender_sends_the_value_with_the_note_playing() {
+        let value = |argument| midi_ticks(&[(0, 13, 0x03, argument)], 1, 1).remove(0);
+        assert_eq!(value(0x7F), [vec![0x90, 48, 127], vec![0xE0, 0x7F, 0x7F]]);
+        assert_eq!(value(0x00)[1], [0xE0, 0x00, 0x40]);
+        assert_eq!(value(0x40)[1], [0xE0, 0x1F, 0x60]);
+        assert_eq!(value(0xFF)[1], [0xE0, 0x40, 0x3F]);
+        assert_eq!(value(0x80)[1], [0xE0, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn secondary_tempo_sets_the_ticks_per_line() {
+        let lines = [(0, 0, 0x09, 0x03), (1, 13, 0, 0)];
+        let ticks = sampled_ticks(|_| {}, &lines, 6, 6);
+        assert_eq!(periods(&ticks), [0, 0, 0, 428, 428, 428]);
+        let lines = [(0, 0, 0x09, 0x01), (1, 13, 0, 0)];
+        let ticks = sampled_ticks(|_| {}, &lines, 6, 3);
+        assert_eq!(periods(&ticks), [0, 428, 428]);
+    }
+
+    #[test]
+    fn secondary_tempo_lasts_only_until_the_song_is_played_again() {
+        let (mut engine, commands, status) = engine();
+        let lines = [(2, 0, 0x09, 0x01)];
+        start_lines(&commands, &lines, 4);
+        run(&mut engine, 100 * 14);
+        assert_eq!(status.row(), 7);
+        commands.send(EngineCommand::Stop).unwrap();
+        commands
+            .send(EngineCommand::PlayPattern {
+                pattern: PatternId(0),
+                row: 0,
+                looping: false,
+            })
+            .unwrap();
+        run(&mut engine, 100 * 8);
+        assert_eq!(status.row(), 1);
+    }
+
+    #[test]
+    fn secondary_tempo_outside_01_to_20_is_ignored() {
+        for argument in [0x00, 0x21, 0xFF] {
+            let lines = [(0, 0, 0x09, argument), (1, 13, 0, 0)];
+            let ticks = sampled_ticks(|_| {}, &lines, 4, 5);
+            assert_eq!(periods(&ticks), [0, 0, 0, 0, 428]);
+        }
+    }
+
+    // channel 0's volume after each tick, 0 while DMA's off
+    fn volumes(ticks: &[Vec<PaulaWrite>]) -> Vec<u8> {
+        let (mut volume, mut on) = (0, false);
+        return ticks
+            .iter()
+            .map(|writes| {
+                for write in writes {
+                    match write {
+                        PaulaWrite::Volume(written) => volume = *written,
+                        PaulaWrite::DmaOn => on = true,
+                        PaulaWrite::DmaOff => on = false,
+                        _ => {}
+                    }
+                }
+                if on { volume } else { 0 }
+            })
+            .collect();
+    }
+
+    #[test]
+    fn volume_slide_lowers_the_volume_every_tick() {
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x0D, 0x01)], 4, 4);
+        assert_eq!(volumes(&ticks), [63, 62, 61, 60]);
+    }
+
+    #[test]
+    fn volume_slide_crescendo_wins_over_decrescendo() {
+        let lines = [(0, 13, 0x0C, 0x10), (1, 0, 0x0D, 0x21)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
+        assert_eq!(volumes(&ticks), [10, 10, 10, 12, 14, 16]);
+    }
+
+    #[test]
+    fn volume_slide_stops_at_0_and_64() {
+        let lines = [(0, 13, 0x0C, 0x02), (1, 0, 0x0D, 0x05)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
+        assert_eq!(volumes(&ticks), [2, 2, 2, 0, 0, 0]);
+        let lines = [(0, 13, 0x0C, 0x60), (1, 0, 0x0D, 0x50)];
+        let ticks = sampled_ticks(|_| {}, &lines, 3, 6);
+        assert_eq!(volumes(&ticks), [60, 60, 60, 64, 64, 64]);
+    }
+
+    #[test]
+    fn volume_slide_after_the_hold_ended_does_nothing() {
+        let ticks = sampled_ticks(|i| i.hold = 1, &[(0, 13, 0x0D, 0x30)], 4, 4);
+        assert_eq!(volumes(&ticks), [64, 0, 0, 0]);
+    }
+
+    #[test]
+    fn channel_pressure_goes_out_on_the_instruments_channel() {
+        let ticks = midi_ticks(&[(0, 13, 0x0D, 0x40)], 2, 2);
+        assert_eq!(ticks[0], [vec![0x90, 48, 127], vec![0xD0, 0x40]]);
+        assert!(ticks[1].is_empty());
+        let ticks = midi_ticks(&[(0, 13, 0x0D, 0xFF)], 1, 1);
+        assert_eq!(ticks[0][1], [0xD0, 0x7F]);
+    }
+
+    // every filter setting the engine made, after the song's own
+    fn filter_settings(lines: &[EffectLine], start_on: bool) -> Vec<bool> {
+        let (mut engine, commands, recorder) = recording_engine();
+        commands.send(EngineCommand::SetFilter(start_on)).unwrap();
+        start_lines(&commands, lines, 3);
+        for _ in 0..6 {
+            run(&mut engine, 100);
+        }
+        let settings = recorder.filters.lock().unwrap().clone();
+        return settings;
+    }
+
+    #[test]
+    fn filter_off_turns_the_filter_off_once() {
+        assert_eq!(filter_settings(&[(0, 0, 0x0F, 0xF8)], true), [true, false]);
+    }
+
+    #[test]
+    fn filter_on_turns_the_filter_on_once() {
+        assert_eq!(filter_settings(&[(0, 0, 0x0F, 0xF9)], false), [false, true]);
+    }
+
+    #[test]
+    fn set_pitch_changes_the_period_without_playing_the_note() {
+        let lines = [(0, 13, 0, 0), (1, 25, 0x0F, 0xFD), (2, 0, 0x03, 0x10)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 6);
+        assert_eq!(periods(&ticks), [428, 428, 214, 214, 214, 214]);
+        for writes in &ticks[2..4] {
+            assert_eq!(writes, &[PaulaWrite::Period(Period(214))][..writes.len()]);
+        }
+    }
+
+    #[test]
+    fn set_pitch_without_a_note_or_a_playing_note_does_nothing() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFD)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 4);
+        assert_eq!(periods(&ticks), [428, 428, 428, 428]);
+        let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x0F, 0xFD)], 2, 2);
+        assert_eq!(periods(&ticks), [0, 0]);
+    }
+
+    #[test]
+    fn stop_note_ends_the_sample() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFF)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 4);
+        assert_eq!(volumes(&ticks), [64, 64, 0, 0]);
+    }
+
+    #[test]
+    fn stop_note_ends_the_slide_with_the_note() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFF), (2, 0, 0x03, 0x10)];
+        let ticks = sampled_ticks(|_| {}, &lines, 2, 6);
+        assert_eq!(periods(&ticks), [428; 6]);
+    }
+
+    #[test]
+    fn stop_note_sends_the_midi_note_off() {
+        let lines = [(0, 13, 0, 0), (1, 0, 0x0F, 0xFF)];
+        let ticks = midi_ticks(&lines, 2, 4);
+        assert_eq!(ticks[0], [vec![0x90, 48, 127]]);
+        assert_eq!(ticks[2], [vec![0x80, 48, 0]]);
+        assert!(ticks[3].is_empty());
+    }
+
+    #[test]
+    fn stop_song_stops_the_song_after_its_line() {
+        let (mut stopping, commands, status) = engine();
+        start_lines(&commands, &[(0, 0, 0x0F, 0xFE)], 3);
+        run(&mut stopping, 1);
+        assert_eq!(status.play_mode(), PlayMode::Paused);
+        let (mut playing, commands, status) = engine();
+        start_lines(&commands, &[(0, 0, 0, 0)], 3);
+        run(&mut playing, 1);
+        assert_eq!(status.play_mode(), PlayMode::Pattern);
+    }
+
+    fn offset_instrument(
+        octaves: SampleOctaves,
+        len: usize,
+        repeat: Option<(usize, usize)>,
+    ) -> impl FnOnce(&mut OctamedicInstrument) {
+        return move |instrument| {
+            instrument.kind = InstrumentKind::Sample(Arc::new(OctamedicSample {
+                data: vec![100; len],
+                repeat,
+                octaves,
+            }));
+        };
+    }
+
+    // the sample ranges written in the first tick, as start, length and whether it's silence
+    fn ranges(ticks: &[Vec<PaulaWrite>]) -> Vec<(usize, usize, bool)> {
+        return ticks[0]
+            .iter()
+            .filter_map(|write| match write {
+                PaulaWrite::Sample { sample, start, len } => {
+                    Some((*start, *len, sample.data.iter().all(|byte| *byte == 0)))
+                }
+                _ => None,
+            })
+            .collect();
+    }
+
+    #[test]
+    fn sample_offset_starts_the_sample_that_many_256_bytes_in() {
+        let configure = offset_instrument(SampleOctaves::One, 1024, None);
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x02)], 2, 1);
+        assert_eq!(ranges(&ticks)[0], (512, 512, false));
+    }
+
+    #[test]
+    fn sample_offset_keeps_the_loop() {
+        let configure = offset_instrument(SampleOctaves::One, 1024, Some((512, 1024)));
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x01)], 2, 1);
+        assert_eq!(ranges(&ticks), [(256, 768, false), (512, 512, false)]);
+    }
+
+    #[test]
+    fn sample_offset_counts_from_the_played_octave_copy() {
+        let configure = offset_instrument(SampleOctaves::Two, 768, None);
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x01)], 2, 1);
+        assert_eq!(ranges(&ticks)[0], (512, 256, false));
+    }
+
+    #[test]
+    fn sample_offset_past_the_end_plays_silence() {
+        let configure = offset_instrument(SampleOctaves::One, 1024, None);
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0x04)], 2, 1);
+        assert!(ranges(&ticks)[0].2);
+        let configure = offset_instrument(SampleOctaves::One, 1024, Some((512, 1024)));
+        let ticks = sampled_ticks(configure, &[(0, 13, 0x19, 0xFF)], 2, 1);
+        assert!(ranges(&ticks).iter().all(|range| range.2));
+    }
+
+    #[test]
+    fn bender_up_raises_the_bender_every_tick() {
+        let ticks = midi_ticks(&[(0, 13, 0x01, 0x10)], 3, 3);
+        assert_eq!(ticks[0], [vec![0x90, 48, 127], vec![0xE0, 0x00, 0x41]]);
+        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x42]]);
+        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x43]]);
+    }
+
+    #[test]
+    fn bender_up_stops_at_the_top() {
+        let ticks = midi_ticks(&[(0, 13, 0x01, 0xFF)], 8, 8);
+        assert_eq!(ticks[3], [vec![0xE0, 0x60, 0x7F]]);
+        assert_eq!(ticks[4], [vec![0xE0, 0x7F, 0x7F]]);
+        assert_eq!(ticks[7], [vec![0xE0, 0x7F, 0x7F]]);
+    }
+
+    #[test]
+    fn bender_up_with_00_resets_the_bender() {
+        let ticks = midi_ticks(&[(0, 13, 0x01, 0x10), (1, 0, 0x01, 0x00)], 2, 4);
+        assert_eq!(ticks[2], [vec![0xE0, 0x00, 0x40]]);
+    }
+
+    #[test]
+    fn stopping_centres_the_bender() {
+        let (mut engine, commands, sent) = midi_engine(|instrument| {
+            instrument.midi.channel = Some(1);
+            instrument.kind = InstrumentKind::Empty;
+        });
+        start_lines(&commands, &[(0, 13, 0x01, 0x10)], 2);
+        run(&mut engine, 100);
+        commands.send(EngineCommand::Stop).unwrap();
+        run(&mut engine, 1);
+        assert!(sent.try_iter().any(|message| message == [0xE0, 0x00, 0x40]));
+    }
+
+    #[test]
+    fn a_new_note_keeps_the_bender() {
+        let lines = [(0, 13, 0x01, 0x10), (1, 13, 0, 0), (2, 13, 0x01, 0x10)];
+        let ticks = midi_ticks(&lines, 2, 6);
+        assert_eq!(ticks[1], [vec![0xE0, 0x00, 0x42]]);
+        assert!(ticks[2].iter().all(|message| message[0] != 0xE0));
+        assert_eq!(ticks[4][2], [0xE0, 0x00, 0x43]);
+    }
 
     #[test]
     fn hold_cuts_note() {
