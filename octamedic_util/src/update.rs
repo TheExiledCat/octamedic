@@ -3,6 +3,9 @@ use std::{fmt, process::Command};
 const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/TheExiledCat/octamedic/releases/latest";
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
     pub major: u32,
@@ -65,13 +68,18 @@ pub fn parse_release(json: &str) -> Option<Release> {
 }
 
 pub fn latest_release() -> Option<Release> {
-    let output = Command::new("curl")
+    let mut command = Command::new("curl");
+    command
         .args(["-fsSL", "--max-time", "5"])
         .args(["-H", "Accept: application/vnd.github+json"])
         .args(["-H", "User-Agent: octamedic"])
-        .arg(LATEST_RELEASE_URL)
-        .output()
-        .ok()?;
+        .arg(LATEST_RELEASE_URL);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
