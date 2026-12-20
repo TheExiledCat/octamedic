@@ -27,7 +27,8 @@ use octamedic_core::{
     input::{AudioInput, InputSettings, Recorder},
     midi::{
         LoggedMidiSink, MAX_OFFSET_MS, MidiDevice, MidiError, MidiNoteEvent, MidiPortListener,
-        MidiPortSender, describe, find_device, input_devices, octamed_note, output_devices,
+        MidiPortSender, MidiWaker, describe, find_device, input_devices, octamed_note,
+        output_devices,
     },
 };
 use rustuition::palette::{Channel, Color, IntuitionColorPalette, Pen};
@@ -320,6 +321,8 @@ pub struct AppState {
     // the MIDI keys that are down and still have their note playing, and the track it plays on,
     // for letting go of it. one at most for each track
     midi_notes: Vec<(u8, usize)>,
+    // wakes the window's event loop when a MIDI message comes in, if it waits for events
+    midi_waker: Option<MidiWaker>,
 }
 
 // the id to open a saved port with, which is the port it is now
@@ -447,6 +450,7 @@ impl AppState {
             midi_listener: None,
             midi_sent: None,
             midi_notes: Vec::new(),
+            midi_waker: None,
         };
         state.connect_midi_input();
         state.send_all_to_engine();
@@ -466,11 +470,6 @@ impl AppState {
         self.flush_config();
         self.browser.poll();
         play_decoded_preview(self);
-        let messages: Vec<Vec<u8>> = self
-            .midi_listener
-            .iter()
-            .flat_map(|listener| listener.messages())
-            .collect();
         let sent: Vec<Vec<u8>> = self
             .midi_sent
             .iter()
@@ -479,14 +478,7 @@ impl AppState {
         for line in sent.iter().filter_map(|bytes| describe("out", bytes)) {
             self.debug(line);
         }
-        for bytes in messages {
-            if let Some(line) = describe("in", &bytes) {
-                self.debug(line);
-            }
-            if let Some(event) = MidiNoteEvent::parse(&bytes) {
-                self.handle_midi(event);
-            }
-        }
+        self.take_midi();
         if let Some(start) = self.playback_start_time {
             if self.is_playing() {
                 self.time = start.elapsed();
@@ -951,11 +943,58 @@ impl AppState {
         let Some(device) = self.config.midi.input.clone().filter(|_| listening) else {
             return;
         };
+        let wake = self.midi_waker.clone();
         let opened =
-            port_id(input_devices(), &device).and_then(|id| MidiPortListener::connect(&id));
+            port_id(input_devices(), &device).and_then(|id| MidiPortListener::connect(&id, wake));
         match opened {
             Ok(listener) => self.midi_listener = Some(listener),
             Err(error) => self.notify(format!("MIDI input: {error}")),
+        }
+    }
+
+    /// Called from MIDI's own thread as each message comes in, so the window's event loop can
+    /// call [`take_midi`](Self::take_midi) straight away instead of at the next frame.
+    pub fn set_midi_waker(&mut self, wake: MidiWaker) {
+        self.midi_waker = Some(wake);
+        // one that's open already was opened without it
+        if self.midi_listener.is_some() {
+            self.connect_midi_input();
+        }
+    }
+
+    /// Plays, and writes in edit mode, what the MIDI keyboard sent since the last time.
+    pub fn take_midi(&mut self) {
+        let messages: Vec<Vec<u8>> = self
+            .midi_listener
+            .iter()
+            .flat_map(|listener| listener.messages())
+            .collect();
+        for bytes in messages {
+            self.take_midi_message(&bytes);
+        }
+    }
+
+    /// Waits until `deadline`, taking what the MIDI keyboard sends as it comes rather than at
+    /// the next frame. Without a MIDI input it only sleeps.
+    pub fn wait_for_midi(&mut self, deadline: Instant) {
+        while Instant::now() < deadline {
+            let Some(listener) = &self.midi_listener else {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                return;
+            };
+            let Some(bytes) = listener.next_before(deadline) else {
+                return;
+            };
+            self.take_midi_message(&bytes);
+        }
+    }
+
+    fn take_midi_message(&mut self, bytes: &[u8]) {
+        if let Some(line) = describe("in", bytes) {
+            self.debug(line);
+        }
+        if let Some(event) = MidiNoteEvent::parse(bytes) {
+            self.handle_midi(event);
         }
     }
 
@@ -2795,6 +2834,14 @@ mod tests {
         assert_eq!(state.midi_notes, [(64, 0), (67, 1)]);
         state.midi_note_off(64);
         assert_eq!(state.midi_notes, [(67, 1)]);
+    }
+
+    #[test]
+    fn waiting_for_midi_without_an_input_sleeps_until_the_deadline() {
+        let mut state = state();
+        let deadline = Instant::now() + Duration::from_millis(20);
+        state.wait_for_midi(deadline);
+        assert!(Instant::now() >= deadline);
     }
 
     #[test]

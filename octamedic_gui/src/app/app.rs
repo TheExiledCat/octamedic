@@ -9,6 +9,7 @@ use image::ImageError;
 use octamedic_config::Config;
 use octamedic_core::{
     amiga::clock::VideoStandard, data::project::OctamedicProject, engine::handle::EngineHandle,
+    midi::MidiWaker,
 };
 use octamedic_util::primitives::Flip;
 use rustuition::{
@@ -177,14 +178,26 @@ impl App {
     }
 
     // vsync is off, frames get paced to the PAL or NTSC rate by hand. fixed schedule so
-    // oversleeping doesn't pile up, a late frame just restarts it, no catching up
+    // oversleeping doesn't pile up, a late frame just restarts it, no catching up. the MIDI
+    // keyboard is listened to while waiting, so a key plays when it's pressed, not a frame later
     pub fn wait_for_next_frame(&mut self) {
         let now = Instant::now();
         let period = Duration::from_secs(1) / self.video.clock().frame_rate;
         let schedule = next_frame_time(self.next_frame, period, now);
         self.next_frame = schedule.at;
         self.end_frame(now, schedule.late);
-        std::thread::sleep(self.next_frame.saturating_duration_since(now));
+        self.state.wait_for_midi(self.next_frame);
+    }
+
+    /// For an event loop that waits for events: `wake` is called from MIDI's own thread when a
+    /// message comes in, and the loop then calls [`take_midi`](Self::take_midi).
+    pub fn set_midi_waker(&mut self, wake: MidiWaker) {
+        self.state.set_midi_waker(wake);
+    }
+
+    /// What the MIDI keyboard sent since the last frame, taken now rather than at the next one.
+    pub fn take_midi(&mut self) {
+        self.state.take_midi();
     }
 
     fn conditions(&self) -> ProfilerConditions {
