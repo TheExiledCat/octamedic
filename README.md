@@ -133,7 +133,7 @@ Settings are saved in `config.toml` as you change them in the app: the video sta
 device, mono, fullscreen and the screen filters. The graphics backend and the profiler are set with
 `octamedic-configurer`, the settings program in the zip, or by hand in the file. The FILES
 screen's own shortcuts are in `shortcuts.toml`, next to it.
-On start it checks GitHub in the background for a newer release and opens a dialog about it, with a link to the release; `check_updates = false` turns that off (`mmd_cli` takes `--no-update-check`).
+On start it checks GitHub in the background for a newer release and opens a dialog about it with the release link and Patch notes and Download buttons; `check_updates = false` turns that off (`mmd_cli` takes `--no-update-check`).
 [docs/CONFIG.md](docs/CONFIG.md) says where they are and what every setting does.
 
 ## Support
