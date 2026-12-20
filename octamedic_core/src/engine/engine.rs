@@ -29,7 +29,7 @@ use crate::{
     midi::{
         ALL_NOTES_OFF, BENDER_CENTRE, BENDER_MAX, CHANNEL_PRESSURE, CLOCK, CONTROL_CHANGE,
         MAX_DATA, MAX_OFFSET_MS, MIDI_CONTINUE, MIDI_NOTE_BEFORE_C1, MIDI_START, MIDI_STOP,
-        MidiSink, NOTE_OFF, NOTE_ON, PITCH_BENDER,
+        MidiSink, NOTE_OFF, NOTE_ON, PITCH_BENDER, song_position,
     },
 };
 
@@ -478,12 +478,46 @@ impl OctamedicEngine {
         self.frames_until_tick = 0.0;
         self.clock_pulses_owed = 0.0;
         self.secondary_tempo = None;
-        // from the top is a start, from anywhere else the song carries on from where it is
-        let from_top = self.position.sequence_index == 0 && self.position.row == 0;
-        self.send_midi(&[if from_top { MIDI_START } else { MIDI_CONTINUE }]);
+        if self.send_sync {
+            self.send_start(mode);
+        }
         self.mode = mode;
         self.status.set_play_mode(mode);
         self.publish_position();
+    }
+
+    // from the top is a start. from anywhere else the song carries on, from the position sent
+    // first. like the clock, only with SEND SYNC: OctaMED sends sync only with Send Sync on
+    fn send_start(&mut self, mode: PlayMode) {
+        let in_song = matches!(mode, PlayMode::Song | PlayMode::SongLoop);
+        let from_top = self.position.row == 0 && (!in_song || self.position.sequence_index == 0);
+        if from_top {
+            self.send_midi(&[MIDI_START]);
+            return;
+        }
+        self.send_midi(&song_position(self.sixteenths_in(mode)));
+        self.send_midi(&[MIDI_CONTINUE]);
+    }
+
+    // how far into the song playback is, or into the block when only the block plays, in the
+    // 16ths a song position counts. a beat is lines_per_beat lines, and a 16th a quarter of one.
+    // between two 16ths it's the one before
+    fn sixteenths_in(&self, mode: PlayMode) -> u32 {
+        let in_song = matches!(mode, PlayMode::Song | PlayMode::SongLoop);
+        let blocks_before = if in_song {
+            self.sequence
+                .get(..self.position.sequence_index)
+                .unwrap_or(&[])
+        } else {
+            &[]
+        };
+        let lines_before: usize = blocks_before
+            .iter()
+            .filter_map(|id| self.patterns.get(id.0 as usize))
+            .map(|pattern| pattern.line_count())
+            .sum();
+        let lines = lines_before + self.position.row;
+        return (lines * 4 / self.tempo.lines_per_beat.max(1) as usize) as u32;
     }
 
     // the block's sequence position and line count, if playback can move there
@@ -539,7 +573,7 @@ impl OctamedicEngine {
 
     fn stop(&mut self) {
         let was_playing = self.clock.is_some();
-        if was_playing {
+        if was_playing && self.send_sync {
             self.send_midi(&[MIDI_STOP]);
         }
         self.clock = None;
@@ -2524,45 +2558,164 @@ mod tests {
         assert!(sent.try_iter().next().is_none());
     }
 
+    // what went out, without the clock
+    fn transport(sent: &mpsc::Receiver<Vec<u8>>) -> Vec<Vec<u8>> {
+        return sent.try_iter().filter(|bytes| bytes != &[CLOCK]).collect();
+    }
+
+    // plays block 0 with this many lines from `row`
+    fn play_block(commands: &Sender<EngineCommand>, lines: usize, row: usize) {
+        let pattern = Arc::new(pattern(lines, &[]));
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(0),
+                pattern,
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::PlayPattern {
+                pattern: PatternId(0),
+                row,
+                looping: false,
+            })
+            .unwrap();
+    }
+
+    // an engine sending MIDI with SEND SYNC on, at this many lines a beat
+    fn sync_engine(
+        lines_per_beat: u8,
+    ) -> (
+        OctamedicEngine,
+        Sender<EngineCommand>,
+        mpsc::Receiver<Vec<u8>>,
+    ) {
+        let (engine, commands, sent) = midi_engine(|_| {});
+        let mut tempo = tempo(6);
+        tempo.lines_per_beat = lines_per_beat;
+        commands.send(EngineCommand::SetTempo(tempo)).unwrap();
+        commands.send(EngineCommand::SetSendSync(true)).unwrap();
+        return (engine, commands, sent);
+    }
+
     #[test]
-    fn start_continue_and_stop_go_out() {
-        let (mut engine, commands, sent) = midi_engine(|_| {});
-        let start = |commands: &Sender<EngineCommand>, row: usize| {
-            let pattern = Arc::new(pattern(4, &[]));
-            commands
-                .send(EngineCommand::SetPattern {
-                    id: PatternId(0),
-                    pattern,
-                })
-                .unwrap();
-            commands
-                .send(EngineCommand::PlayPattern {
-                    pattern: PatternId(0),
-                    row,
-                    looping: false,
-                })
-                .unwrap();
-        };
-        start(&commands, 0);
+    fn start_continue_and_stop_go_out_with_send_sync() {
+        let (mut engine, commands, sent) = sync_engine(4);
+        play_block(&commands, 4, 0);
         run(&mut engine, 1);
-        let first: Vec<_> = sent.try_iter().collect();
-        assert_eq!(first[0], [MIDI_START]);
+        assert_eq!(transport(&sent)[0], [MIDI_START]);
         commands.send(EngineCommand::Stop).unwrap();
         run(&mut engine, 1);
-        let last: Vec<_> = sent.try_iter().collect();
+        let last = transport(&sent);
+        // stop, then every channel is told to let go of its notes
         assert_eq!(last[0], [MIDI_STOP]);
         assert_eq!(last.len(), 17);
         assert_eq!(last[1], [0xB0, ALL_NOTES_OFF, 0]);
         assert_eq!(last[16], [0xBF, ALL_NOTES_OFF, 0]);
-        start(&commands, 2);
+        // from further down it carries on, from the position sent first
+        play_block(&commands, 4, 2);
         run(&mut engine, 1);
-        assert_eq!(sent.try_iter().next().unwrap(), [MIDI_CONTINUE]);
+        let carried_on = transport(&sent);
+        assert_eq!(
+            carried_on[..2],
+            [song_position(2).to_vec(), vec![MIDI_CONTINUE]]
+        );
         commands.send(EngineCommand::Stop).unwrap();
         run(&mut engine, 1);
         sent.try_iter().for_each(drop);
         commands.send(EngineCommand::Stop).unwrap();
         run(&mut engine, 1);
-        assert!(sent.try_iter().next().is_none());
+        assert!(transport(&sent).is_empty());
+    }
+
+    #[test]
+    fn a_block_from_row_zero_starts_whatever_the_song_cursor_says() {
+        let (mut engine, commands, sent) = sync_engine(4);
+        let sequence = vec![PatternId(0), PatternId(0)];
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(0),
+                pattern: Arc::new(pattern(4, &[])),
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::SetSequence { sequence })
+            .unwrap();
+        commands
+            .send(EngineCommand::PlaySong {
+                sequence_start: 1,
+                row: 0,
+                looping: false,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        commands.send(EngineCommand::Stop).unwrap();
+        run(&mut engine, 1);
+        sent.try_iter().for_each(drop);
+        play_block(&commands, 4, 0);
+        run(&mut engine, 1);
+        assert_eq!(transport(&sent)[0], [MIDI_START]);
+    }
+
+    #[test]
+    fn without_send_sync_only_the_notes_are_let_go_of() {
+        let (mut engine, commands, sent) = midi_engine(|_| {});
+        for row in [0, 2] {
+            play_block(&commands, 4, row);
+            run(&mut engine, 1);
+            commands.send(EngineCommand::Stop).unwrap();
+            run(&mut engine, 1);
+        }
+        let sent: Vec<_> = sent.try_iter().collect();
+        // all notes off on every channel, at each stop, and nothing else
+        assert_eq!(sent.len(), 32);
+        let all_notes_off = |bytes: &Vec<u8>| bytes[0] & 0xF0 == 0xB0 && bytes[1] == ALL_NOTES_OFF;
+        assert!(sent.iter().all(all_notes_off), "{sent:?}");
+    }
+
+    #[test]
+    fn carrying_on_in_the_song_counts_the_blocks_before() {
+        let (mut engine, commands, sent) = sync_engine(4);
+        for (id, lines) in [(0, 4), (1, 6)] {
+            commands
+                .send(EngineCommand::SetPattern {
+                    id: PatternId(id),
+                    pattern: Arc::new(pattern(lines, &[])),
+                })
+                .unwrap();
+        }
+        let sequence = vec![PatternId(0), PatternId(1), PatternId(0)];
+        commands
+            .send(EngineCommand::SetSequence { sequence })
+            .unwrap();
+        commands
+            .send(EngineCommand::PlaySong {
+                sequence_start: 2,
+                row: 3,
+                looping: false,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        // 4 and 6 lines before, and 3 into the third, at 4 lines a beat
+        assert_eq!(
+            transport(&sent)[..2],
+            [song_position(13).to_vec(), vec![MIDI_CONTINUE]]
+        );
+    }
+
+    #[test]
+    fn a_song_position_counts_16ths_of_a_beat_of_lines() {
+        let position = |lines_per_beat: u8, row: usize| {
+            let (mut engine, commands, sent) = sync_engine(lines_per_beat);
+            play_block(&commands, 16, row);
+            run(&mut engine, 1);
+            return transport(&sent)[0].clone();
+        };
+        // a 16th is two lines at 8 a beat, and between two it's the one before
+        assert_eq!(position(8, 4), song_position(2));
+        assert_eq!(position(8, 5), song_position(2));
+        // one a line at 4 lines a beat, and two at 2
+        assert_eq!(position(4, 5), song_position(5));
+        assert_eq!(position(2, 5), song_position(10));
     }
 
     #[test]

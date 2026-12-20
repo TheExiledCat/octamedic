@@ -27,7 +27,8 @@ use octamedic_core::{
     input::{AudioInput, InputSettings, Recorder},
     midi::{
         LoggedMidiSink, MAX_OFFSET_MS, MidiDevice, MidiError, MidiNoteEvent, MidiPortListener,
-        MidiPortSender, describe, find_device, input_devices, octamed_note, output_devices,
+        MidiPortSender, MidiWaker, describe, find_device, input_devices, octamed_note,
+        output_devices,
     },
 };
 use rustuition::palette::{Channel, Color, IntuitionColorPalette, Pen};
@@ -65,7 +66,7 @@ pub const MAX_INSTRUMENT: u8 = MAX_INSTRUMENTS as u8;
 // the keyboard's bottom row. F1 to F5 only go up to 5, the status bar's octaves box to 9
 pub const MAX_OCTAVE: u8 = 9;
 // the most SPC's box takes, from the manual
-pub const MAX_LINE_ADD: u8 = 16;
+pub const MAX_SPACE_VALUE: u8 = 16;
 
 const SEMITONES: u8 = SEMITONES_PER_OCTAVE;
 
@@ -218,10 +219,10 @@ pub struct AppState {
     pub active_sequence_index: usize,
     pub active_instrument: InstrumentId,
     pub current_octave: u8,
-    // how far note entry and the arrows move while SP is on, never 0
-    pub line_add: u8,
-    // SP: move by the line add instead of a line at a time
-    pub spacing: bool,
+    // how far note entry moves, and the multiple the up and down arrows snap to, while SP is on. can be 0, read it with used_space_value
+    pub space_value: u8,
+    // SP: note entry adds the space value, the arrows snap to its multiples
+    pub space_enabled: bool,
     // the keypad edits the play sequence without Ctrl while it's on
     pub caps_lock: bool,
     // Amiga+I asked for the instrument name box
@@ -317,8 +318,11 @@ pub struct AppState {
     midi_listener: Option<MidiPortListener>,
     // copies of what the engine sends to the MIDI output, for the debug console
     midi_sent: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
-    // the MIDI notes that are down, and the track each one plays on, for letting go of it
+    // the MIDI keys that are down and still have their note playing, and the track it plays on,
+    // for letting go of it. one at most for each track
     midi_notes: Vec<(u8, usize)>,
+    // wakes the window's event loop when a MIDI message comes in, if it waits for events
+    midi_waker: Option<MidiWaker>,
 }
 
 // the id to open a saved port with, which is the port it is now
@@ -377,8 +381,8 @@ impl AppState {
             active_sequence_index: 0,
             active_instrument: InstrumentId(1),
             current_octave: 1,
-            line_add: 2,
-            spacing: false,
+            space_value: 2,
+            space_enabled: false,
             caps_lock: false,
             name_edit_request: None,
             recording: false,
@@ -446,6 +450,7 @@ impl AppState {
             midi_listener: None,
             midi_sent: None,
             midi_notes: Vec::new(),
+            midi_waker: None,
         };
         state.connect_midi_input();
         state.send_all_to_engine();
@@ -465,11 +470,6 @@ impl AppState {
         self.flush_config();
         self.browser.poll();
         play_decoded_preview(self);
-        let messages: Vec<Vec<u8>> = self
-            .midi_listener
-            .iter()
-            .flat_map(|listener| listener.messages())
-            .collect();
         let sent: Vec<Vec<u8>> = self
             .midi_sent
             .iter()
@@ -478,14 +478,7 @@ impl AppState {
         for line in sent.iter().filter_map(|bytes| describe("out", bytes)) {
             self.debug(line);
         }
-        for bytes in messages {
-            if let Some(line) = describe("in", &bytes) {
-                self.debug(line);
-            }
-            if let Some(event) = MidiNoteEvent::parse(&bytes) {
-                self.handle_midi(event);
-            }
-        }
+        self.take_midi();
         if let Some(start) = self.playback_start_time {
             if self.is_playing() {
                 self.time = start.elapsed();
@@ -842,7 +835,8 @@ impl AppState {
         self.connect_midi_input();
     }
 
-    /// SEND SYNC: whether a MIDI clock pulse goes out every tick.
+    /// SEND SYNC: whether the MIDI clock, and start, continue and stop with the song position,
+    /// go out.
     pub fn midi_send_sync(&self) -> bool {
         return self.midi.send_sync;
     }
@@ -950,11 +944,58 @@ impl AppState {
         let Some(device) = self.config.midi.input.clone().filter(|_| listening) else {
             return;
         };
+        let wake = self.midi_waker.clone();
         let opened =
-            port_id(input_devices(), &device).and_then(|id| MidiPortListener::connect(&id));
+            port_id(input_devices(), &device).and_then(|id| MidiPortListener::connect(&id, wake));
         match opened {
             Ok(listener) => self.midi_listener = Some(listener),
             Err(error) => self.notify(format!("MIDI input: {error}")),
+        }
+    }
+
+    /// Called from MIDI's own thread as each message comes in, so the window's event loop can
+    /// call [`take_midi`](Self::take_midi) straight away instead of at the next frame.
+    pub fn set_midi_waker(&mut self, wake: MidiWaker) {
+        self.midi_waker = Some(wake);
+        // one that's open already was opened without it
+        if self.midi_listener.is_some() {
+            self.connect_midi_input();
+        }
+    }
+
+    /// Plays, and writes in edit mode, what the MIDI keyboard sent since the last time.
+    pub fn take_midi(&mut self) {
+        let messages: Vec<Vec<u8>> = self
+            .midi_listener
+            .iter()
+            .flat_map(|listener| listener.messages())
+            .collect();
+        for bytes in messages {
+            self.take_midi_message(&bytes);
+        }
+    }
+
+    /// Waits until `deadline`, taking what the MIDI keyboard sends as it comes rather than at
+    /// the next frame. Without a MIDI input it only sleeps.
+    pub fn wait_for_midi(&mut self, deadline: Instant) {
+        while Instant::now() < deadline {
+            let Some(listener) = &self.midi_listener else {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                return;
+            };
+            let Some(bytes) = listener.next_before(deadline) else {
+                return;
+            };
+            self.take_midi_message(&bytes);
+        }
+    }
+
+    fn take_midi_message(&mut self, bytes: &[u8]) {
+        if let Some(line) = describe("in", bytes) {
+            self.debug(line);
+        }
+        if let Some(event) = MidiNoteEvent::parse(bytes) {
+            self.handle_midi(event);
         }
     }
 
@@ -973,7 +1014,10 @@ impl AppState {
         let note = OctamedicNote { value };
         let cursor = self.cursor;
         self.play_note(cursor.track, note);
-        self.midi_notes.retain(|&(held, _)| held != midi_note);
+        // a track plays one note at a time, so a key still down there no longer has a note to let
+        // go of. otherwise it would cut this one off when it comes up
+        self.midi_notes
+            .retain(|&(held, track)| held != midi_note && track != cursor.track);
         self.midi_notes.push((midi_note, cursor.track));
         let writes = cursor.edit_mode && cursor.column == 0;
         if !writes || self.main_mode != MainMode::BlockEditor {
@@ -1464,18 +1508,22 @@ impl AppState {
     }
 
     pub fn line_step(&self) -> usize {
-        if self.spacing {
-            return self.line_add.max(1) as usize;
+        if self.space_enabled {
+            return self.used_space_value();
         }
         return 1;
     }
 
-    pub fn increase_line_add(&mut self) {
-        self.line_add = (self.line_add + 1).min(MAX_LINE_ADD);
+    pub fn used_space_value(&self) -> usize {
+        return self.space_value.max(1) as usize;
     }
 
-    pub fn decrease_line_add(&mut self) {
-        self.line_add = self.line_add.saturating_sub(1).max(1);
+    pub fn increase_space_value(&mut self) {
+        self.space_value = (self.space_value + 1).min(MAX_SPACE_VALUE);
+    }
+
+    pub fn decrease_space_value(&mut self) {
+        self.space_value = self.space_value.saturating_sub(1);
     }
 
     // both stop at the ends, like OctaMED, rather than making a block
@@ -2760,20 +2808,48 @@ mod tests {
         let mut state = state();
         state.cursor.track = 2;
         state.midi_note_on(60);
+        state.cursor.track = 3;
         state.midi_note_on(64);
         state.midi_note_off(60);
-        assert_eq!(state.midi_notes, [(64, 2)]);
+        assert_eq!(state.midi_notes, [(64, 3)]);
         state.midi_note_off(70);
         state.midi_note_on(64);
-        assert_eq!(state.midi_notes, [(64, 2)]);
+        assert_eq!(state.midi_notes, [(64, 3)]);
         state.midi_note_off(64);
         assert!(state.midi_notes.is_empty());
+    }
+
+    #[test]
+    fn a_midi_key_whose_track_a_later_one_took_has_nothing_to_let_go_of() {
+        let mut state = state();
+        // C, then E on the same track while C is still down
+        state.midi_note_on(60);
+        state.midi_note_on(64);
+        assert_eq!(state.midi_notes, [(64, 0)]);
+        // C coming up leaves E playing
+        state.midi_note_off(60);
+        assert_eq!(state.midi_notes, [(64, 0)]);
+        // a key on another track is its own
+        state.cursor.track = 1;
+        state.midi_note_on(67);
+        assert_eq!(state.midi_notes, [(64, 0), (67, 1)]);
+        state.midi_note_off(64);
+        assert_eq!(state.midi_notes, [(67, 1)]);
+    }
+
+    #[test]
+    fn waiting_for_midi_without_an_input_sleeps_until_the_deadline() {
+        let mut state = state();
+        let deadline = Instant::now() + Duration::from_millis(20);
+        state.wait_for_midi(deadline);
+        assert!(Instant::now() >= deadline);
     }
 
     #[test]
     fn turning_midi_off_lets_go_of_the_notes_that_are_down() {
         let mut state = state();
         state.midi_note_on(60);
+        state.cursor.track = 1;
         state.midi_note_on(64);
         assert_eq!(state.midi_notes.len(), 2);
         state.set_midi_active(false);

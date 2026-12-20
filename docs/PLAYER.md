@@ -194,9 +194,10 @@ Where this differs from the manual or isn't in it:
 - STS, the switch that skips effects on a line's first tick. Effects always run on it for now.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
-- Synth instruments. MIDI instruments send their notes, with start, continue, stop and the clock
-  (24 pulses a beat), but program changes, controllers and system exclusive messages aren't sent,
-  and nothing follows an incoming clock (EXT SYNC is only a switch).
+- Synth instruments. MIDI instruments send their notes, and with SEND SYNC on, start, stop, the
+  clock (24 pulses a beat) and continue, after a song position pointer, but program changes,
+  controllers and system exclusive messages aren't sent, and nothing follows an incoming clock
+  (EXT SYNC is only a switch).
 - Command 08, which sets hold and decay for one note (left digit decay, right digit hold).
 - A note on a line followed by a tone portamento (03) also keeps its hold going in OctaMED, once
   commands exist.

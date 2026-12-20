@@ -1,6 +1,11 @@
 use std::{
     fmt,
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
+    thread,
+    time::Instant,
 };
 
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
@@ -131,6 +136,9 @@ pub const MAX_OFFSET_MS: i32 = 200;
 pub const MIDI_START: u8 = 0xFA;
 pub const MIDI_CONTINUE: u8 = 0xFB;
 pub const MIDI_STOP: u8 = 0xFC;
+pub const SONG_POSITION: u8 = 0xF2;
+/// The furthest a song position pointer reaches, in 16ths.
+pub const MAX_SONG_POSITION: u32 = 0x3FFF;
 /// The controller that silences a channel.
 pub const ALL_NOTES_OFF: u8 = 123;
 /// One below MIDI's 36, which is OctaMED's C-1. C-3 is middle C, 60.
@@ -212,6 +220,17 @@ pub fn describe(direction: &str, bytes: &[u8]) -> Option<String> {
     };
 }
 
+/// The song position pointer: how many 16ths from the start of the song to carry on from, as far
+/// as it reaches.
+pub fn song_position(sixteenths: u32) -> [u8; 3] {
+    let position = sixteenths.min(MAX_SONG_POSITION);
+    return [
+        SONG_POSITION,
+        (position & 0x7F) as u8,
+        (position >> 7) as u8,
+    ];
+}
+
 /// The OctaMED note for a MIDI one, `None` below C-1.
 pub fn octamed_note(midi_note: u8) -> Option<u8> {
     let note = midi_note.checked_sub(MIDI_NOTE_BEFORE_C1)?;
@@ -237,6 +256,9 @@ impl fmt::Display for MidiError {
 
 impl std::error::Error for MidiError {}
 
+/// Called on MIDI's own thread as each message comes in, to wake whatever reads them.
+pub type MidiWaker = Arc<dyn Fn() + Send + Sync>;
+
 /// Listens to a MIDI input port until dropped.
 pub struct MidiPortListener {
     messages: Receiver<Vec<u8>>,
@@ -244,7 +266,9 @@ pub struct MidiPortListener {
 }
 
 impl MidiPortListener {
-    pub fn connect(id: &str) -> Result<Self, MidiError> {
+    /// `wake` is called as each message comes in, so it can be read straight away rather than at
+    /// the next frame.
+    pub fn connect(id: &str, wake: Option<MidiWaker>) -> Result<Self, MidiError> {
         let midi = MidiInput::new(CLIENT_NAME)
             .map_err(|error| MidiError::Unavailable(error.to_string()))?;
         let port = midi
@@ -256,13 +280,12 @@ impl MidiPortListener {
             })
             .ok_or(MidiError::NoSuchDevice)?;
         let (sender, messages) = mpsc::channel();
+        let forward = forward(sender, wake);
         let connection = midi
             .connect(
                 &port,
                 "OctaMEDIC input",
-                move |_, bytes, _| {
-                    let _ = sender.send(bytes.to_vec());
-                },
+                move |_, bytes, _| forward(bytes),
                 (),
             )
             .map_err(|error| MidiError::Refused(error.to_string()))?;
@@ -276,10 +299,40 @@ impl MidiPortListener {
     pub fn messages(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
         return self.messages.try_iter();
     }
+
+    /// The next message, waiting for one until `deadline`. `None` once it's passed.
+    pub fn next_before(&self, deadline: Instant) -> Option<Vec<u8>> {
+        return next_before(&self.messages, deadline);
+    }
+}
+
+// what the port's callback does with a message
+fn forward(sender: mpsc::Sender<Vec<u8>>, wake: Option<MidiWaker>) -> impl Fn(&[u8]) + Send {
+    return move |bytes| {
+        let _ = sender.send(bytes.to_vec());
+        if let Some(wake) = &wake {
+            wake();
+        }
+    };
+}
+
+fn next_before(messages: &Receiver<Vec<u8>>, deadline: Instant) -> Option<Vec<u8>> {
+    let wait = deadline.saturating_duration_since(Instant::now());
+    return match messages.recv_timeout(wait) {
+        Ok(bytes) => Some(bytes),
+        Err(RecvTimeoutError::Timeout) => None,
+        // nothing more can come, but the caller counts on being held until the deadline
+        Err(RecvTimeoutError::Disconnected) => {
+            thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            None
+        }
+    };
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{sync::Mutex, time::Duration};
+
     use super::*;
 
     #[test]
@@ -416,8 +469,77 @@ mod tests {
     }
 
     #[test]
+    fn a_song_position_is_in_two_7_bit_halves_low_first() {
+        assert_eq!(song_position(0), [SONG_POSITION, 0, 0]);
+        assert_eq!(song_position(130), [SONG_POSITION, 2, 1]);
+        assert_eq!(
+            song_position(MAX_SONG_POSITION),
+            [SONG_POSITION, 0x7F, 0x7F]
+        );
+        // past the furthest it reaches
+        assert_eq!(song_position(100_000), [SONG_POSITION, 0x7F, 0x7F]);
+    }
+
+    #[test]
     fn a_port_that_isnt_there_wont_open() {
-        let error = MidiPortListener::connect("no such port").err();
+        let error = MidiPortListener::connect("no such port", None).err();
         assert!(error.is_some());
+    }
+
+    #[test]
+    fn a_message_is_queued_before_the_reader_is_woken() {
+        let (sender, messages) = mpsc::channel();
+        let messages = Arc::new(Mutex::new(messages));
+        // what the reader finds each time it's woken
+        let found = Arc::new(Mutex::new(Vec::new()));
+        let wake: MidiWaker = {
+            let (messages, found) = (messages.clone(), found.clone());
+            Arc::new(move || {
+                let message = messages.lock().unwrap().try_recv().ok();
+                found.lock().unwrap().push(message);
+            })
+        };
+        let forward = forward(sender, Some(wake));
+        forward(&[0x90, 60, 100]);
+        forward(&[0x80, 60, 0]);
+        assert_eq!(
+            *found.lock().unwrap(),
+            [Some(vec![0x90, 60, 100]), Some(vec![0x80, 60, 0])]
+        );
+    }
+
+    #[test]
+    fn with_nothing_to_wake_a_message_is_only_queued() {
+        let (sender, messages) = mpsc::channel();
+        forward(sender, None)(&[0xFA]);
+        assert_eq!(messages.try_recv().unwrap(), [0xFA]);
+    }
+
+    #[test]
+    fn waiting_ends_when_a_message_comes() {
+        let (sender, messages) = mpsc::channel();
+        let start = Instant::now();
+        let sending = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            sender.send(vec![0x90, 60, 100]).unwrap();
+        });
+        let message = next_before(&messages, start + Duration::from_secs(10));
+        assert_eq!(message, Some(vec![0x90, 60, 100]));
+        // well before the deadline
+        assert!(start.elapsed() < Duration::from_secs(5));
+        sending.join().unwrap();
+    }
+
+    #[test]
+    fn waiting_with_nothing_coming_lasts_until_the_deadline() {
+        let (sender, messages) = mpsc::channel::<Vec<u8>>();
+        let deadline = Instant::now() + Duration::from_millis(30);
+        assert_eq!(next_before(&messages, deadline), None);
+        assert!(Instant::now() >= deadline);
+        // the same once nothing can come, rather than coming straight back
+        drop(sender);
+        let deadline = Instant::now() + Duration::from_millis(30);
+        assert_eq!(next_before(&messages, deadline), None);
+        assert!(Instant::now() >= deadline);
     }
 }
