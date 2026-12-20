@@ -2128,14 +2128,14 @@ dependencies = [
 
 [[package]]
 name = "mmd"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "octamedic_util",
 ]
 
 [[package]]
 name = "mmd_cli"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "clap",
  "clap-num",
@@ -2557,7 +2557,7 @@ dependencies = [
 
 [[package]]
 name = "octamedic_config"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "octamedic_core",
@@ -2567,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "octamedic_configurer"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "octamedic_config",
  "octamedic_core",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "octamedic_core"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "midir",
@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "octamedic_gui"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "arboard",

@@ -1,5 +1,65 @@
 # Changelog
 
+## v0.2.0 - 2026-12-20
+
+Pitch and volume effects, STS, a notice when a new version is out, and fixes for MIDI keyboards,
+MIDI sync, SPC and saved colours.
+
+### Added
+
+- **Effects** in the block editor, for sample tracks and for MIDI instruments. They run on every
+  tick of a line, the first one included:
+  - **01** and **02** slide the pitch up and down, `xx` is the amount for each tick. On a MIDI
+    instrument they move the pitch bender
+  - **03** slides to the note on the line without playing it, `xx` is the speed, and `00` keeps the
+    last speed. On a MIDI instrument it sets the pitch bender to a value, `80` lowest, `00` centre
+    and `7F` highest
+  - **09** sets the secondary tempo, the ticks per line, from `01` to `20`. It lasts until the
+    song is played again
+  - **0D** slides the volume, `x` up or `y` down. On a MIDI instrument it sends channel pressure
+  - **0F** with `FF8` and `FF9` turns the low-pass filter off and on, `FFD` sets the pitch to the
+    note without playing it, `FFE` stops the song and `FFF` stops the note on that track, MIDI
+    notes included
+  - **19** starts the sample `xx` times 256 bytes in, like ProTracker's 9xx
+- **STS** on the play panel works. With it on, the effects that go on every tick, the slides and
+  the volume slide, skip the first tick of a line, for SoundTracker modules
+- A **notice when a new version is out**. When OctaMEDIC starts it asks GitHub for the latest
+  release in the background, and if it is newer than the one you have, a dialog shows the version
+  with a link that opens the release page. `octamedic-configurer` and `config.toml` have the new
+  `check_updates` setting to switch it off, and `mmd_cli` prints a line and takes
+  `--no-update-check`. It needs `curl`, which Windows 10 and later, macOS and most Linux systems
+  have. Without it, or without a connection, nothing is shown
+
+### Changed
+
+- With **SP** on, the up and down arrows move to the next or previous multiple of the SPC value
+  instead of jumping by it, and entering a note still moves down by the SPC value. An SPC of 0
+  works like 1
+- A MIDI keyboard's notes now play as they come in instead of at the next frame, and playing
+  legato, pressing a key before letting go of the last one, no longer cuts the notes off
+- MIDI **start**, **continue** and **stop** are only sent with **SEND SYNC** on, as in OctaMED. A
+  song that starts from the top sends start. From anywhere else it sends the position in the song
+  first and then continue, so a synced device carries on from the same place
+
+### Fixed
+
+- Colours changed on the colour panel are saved in the module. Before, they were lost when you
+  saved, and changing them didn't count as an unsaved change
+
+### Known issues
+
+- **03** and **FFD** work out their note without the octave copies of a multi-octave sample
+- In a song, changing to a block that isn't in the sequence plays that block on its own, looping,
+  from the row it was on. The song doesn't carry on, and the notes that were sounding are cut off
+- Fullscreen hasn't been tried on macOS
+- **EXT SYNC** is only a switch, nothing follows a MIDI clock that comes in. The MIDI **preset**
+  slider and box don't do anything yet and no program changes are sent
+- With SEND SYNC on, the clock keeps going after stop, and its pulses are sent together at the
+  start of each tick rather than evenly spaced
+- In a folder with over 200 entries, adding a folder or deleting a file while another file further
+  down is selected can clear the selection
+- Ctrl+F1 to F4 are workspace shortcuts on some Linux desktops, so the desktop may take them
+
 ## v0.1.2 - 2026-12-12
 
 A way to run OctaMEDIC on old computers, a program for changing the settings when the app won't
