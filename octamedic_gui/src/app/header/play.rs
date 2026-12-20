@@ -425,7 +425,7 @@ impl Playback {
             dec: label_button("DEC"),
             filter: label_button("FILTER"),
             meters: ["E1", "E2", "E3"].map(label_button),
-            sts: Button::new(placed(fonts::LABEL, &[(5, "S"), (12, "TS")])).enabled(false),
+            sts: Button::new(placed(fonts::LABEL, &[(5, "S"), (12, "TS")])),
             hq: label_button("HQ").enabled(false),
             channel_modes,
             stop: label_button("STOP").bold(),
@@ -535,6 +535,13 @@ impl Playback {
         }
     }
 
+    fn update_sts(&mut self, state: &mut AppState) {
+        if left_clicked(&mut self.sts) {
+            state.set_st_slides(!state.song().flags.st_slides);
+        }
+        self.sts.set_toggled(state.song().flags.st_slides);
+    }
+
     fn update_filter(&mut self, state: &mut AppState) {
         if left_clicked(&mut self.filter) {
             state.set_filter(!state.song().flags.filter_on);
@@ -567,6 +574,7 @@ impl Gadget<AppState, Event> for Playback {
         self.update_tempo(state);
         self.update_volume_base(state);
         self.update_filter(state);
+        self.update_sts(state);
         self.update_channel_mode(state);
         self.update_meters(state);
         self.update_playing(state);
@@ -698,6 +706,33 @@ mod tests {
         assert_eq!(set_volume(&state).command_value, 0x28);
         click(&mut playback, &mut state, DEC, true);
         assert_eq!(set_volume(&state).command_value, 0x40);
+    }
+
+    #[test]
+    fn sts_follows_song() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        let mut playback = Playback::new();
+        let mut screen = Framebuffer::new(460, 50);
+        playback.update(&mut state);
+        playback.render(
+            &state,
+            screen.bounds(),
+            &mut Painter::new(&mut screen, &state.palette),
+        );
+        assert!(!playback.sts.is_toggled());
+        let press = Event::MouseDown {
+            pos: Point::new(STS.x + 2, STS.y + 2),
+            button: MouseButton::Left,
+        };
+        playback.handle_event(&mut state, &press);
+        playback.update(&mut state);
+        assert!(state.song().flags.st_slides);
+        assert!(!state.is_saved());
+        assert!(playback.sts.is_toggled());
+        playback.handle_event(&mut state, &press);
+        playback.update(&mut state);
+        assert!(!state.song().flags.st_slides);
+        assert!(!playback.sts.is_toggled());
     }
 
     #[test]

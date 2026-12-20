@@ -187,11 +187,12 @@ Where this differs from the manual or isn't in it:
 - On a MIDI instrument the effects use the channel of the track's current instrument. Stopping
   centres a bender that was moved.
 - 19xx past the end of what plays leaves only silence.
+- STS skips the effects that act every tick (01, 02, 03's slide, 0D, the benders) on a line's first
+  tick. Effects that set something once (0C, 09, 19, FFx) still run on it.
 
 ## Not done yet
 
 - Effects marked `not implemented` in the tables.
-- STS, the switch that skips effects on a line's first tick. Effects always run on it for now.
 - The A500's fixed RC low-pass (about 4.4kHz, always on, unlike the LED filter).
 - Paula can't fetch faster than a period of about 124 allows, the renderer doesn't limit that.
 - Synth instruments. MIDI instruments send their notes, and with SEND SYNC on, start, stop, the

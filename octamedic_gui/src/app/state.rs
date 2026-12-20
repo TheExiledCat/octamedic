@@ -1710,6 +1710,13 @@ impl AppState {
         self.engine.set_filter(on);
     }
 
+    pub fn set_st_slides(&mut self, on: bool) {
+        if self.song().flags.st_slides != on {
+            self.song_mut().flags.st_slides = on;
+        }
+        self.engine.set_st_slides(on);
+    }
+
     pub fn set_player_mode(&mut self, mode: PlayerMode) {
         if self.song().flags.player_mode != mode {
             self.song_mut().flags.player_mode = mode;

@@ -87,6 +87,7 @@ pub struct OctamedicEngine {
     master_volume: u8,
     global_transpose: i8,
     volumes_hex: bool,
+    st_slides: bool,
     // listener's volume, not saved with the song
     output_volume: u8,
     preview_volume: u8,
@@ -164,6 +165,7 @@ impl OctamedicEngine {
             master_volume: MAX_INSTRUMENT_VOLUME,
             global_transpose: 0,
             volumes_hex: false,
+            st_slides: false,
             output_volume: MAX_INSTRUMENT_VOLUME,
             preview_volume: MAX_INSTRUMENT_VOLUME,
             mono: false,
@@ -356,6 +358,7 @@ impl OctamedicEngine {
                 self.renderer.set_player_mode(mode);
             }
             EngineCommand::SetVolumesHex(hex) => self.volumes_hex = hex,
+            EngineCommand::SetStSlides(on) => self.st_slides = on,
             EngineCommand::SetTrackVolume { track, volume } => {
                 if let Some(track_volume) = self.track_volumes.get_mut(track) {
                     *track_volume = volume.min(MAX_INSTRUMENT_VOLUME);
@@ -792,13 +795,14 @@ impl OctamedicEngine {
         }
     }
 
-    // after the line's note, so they act on it. STS (skip the first tick) isn't here yet
     fn run_effects(&mut self, track: usize, tick: u32) {
         let line = self.line_effects[track];
         if tick == 0 {
             self.run_once(track, line);
         }
-        self.run_each_tick(track, line);
+        if tick > 0 || !self.st_slides {
+            self.run_each_tick(track, line);
+        }
     }
 
     fn run_once(&mut self, track: usize, line: LineEffect) {
@@ -3166,6 +3170,18 @@ mod tests {
     }
 
     fn start_lines(commands: &Sender<EngineCommand>, lines: &[EffectLine], ticks_per_line: u8) {
+        start_lines_with_sts(commands, lines, ticks_per_line, false);
+    }
+
+    fn start_lines_with_sts(
+        commands: &Sender<EngineCommand>,
+        lines: &[EffectLine],
+        ticks_per_line: u8,
+        st_slides: bool,
+    ) {
+        commands
+            .send(EngineCommand::SetStSlides(st_slides))
+            .unwrap();
         commands
             .send(EngineCommand::SetPattern {
                 id: PatternId(0),
@@ -3439,6 +3455,33 @@ mod tests {
     fn volume_slide_lowers_the_volume_every_tick() {
         let ticks = sampled_ticks(|_| {}, &[(0, 13, 0x0D, 0x01)], 4, 4);
         assert_eq!(volumes(&ticks), [63, 62, 61, 60]);
+    }
+
+    fn sts_ticks(st_slides: bool, lines: &[EffectLine]) -> Vec<Vec<PaulaWrite>> {
+        let (mut engine, commands, recorder) = recording_engine();
+        commands
+            .send(EngineCommand::SetInstrument {
+                id: InstrumentId(1),
+                instrument: Some(instrument()),
+            })
+            .unwrap();
+        start_lines_with_sts(&commands, lines, 3, st_slides);
+        return (0..6)
+            .map(|_| {
+                recorder.writes.lock().unwrap().clear();
+                run(&mut engine, 100);
+                channel_writes(&recorder, 0)
+            })
+            .collect();
+    }
+
+    #[test]
+    fn sts_skips_slides_on_the_first_tick() {
+        let lines = [(0, 13, 0x0C, 0x20), (1, 0, 0x0D, 0x01)];
+        let ticks = sts_ticks(true, &lines);
+        assert_eq!(volumes(&ticks), [20, 20, 20, 20, 19, 18]);
+        let ticks = sts_ticks(false, &lines);
+        assert_eq!(volumes(&ticks), [20, 20, 20, 19, 18, 17]);
     }
 
     #[test]

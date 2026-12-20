@@ -80,6 +80,7 @@ pub enum EngineCommand {
     SetTempo(OctamedicTempo),
     SetMachine(AmigaClock),
     SetFilter(bool),
+    SetStSlides(bool),
     SetPlayerMode(PlayerMode),
     /// Whether volume commands are read as hex rather than two decimal digits.
     SetVolumesHex(bool),
@@ -125,6 +126,7 @@ impl EngineCommand {
             EngineCommand::SetMasterVolume(song.master_volume.get()),
             EngineCommand::SetGlobalTranspose(song.global_transpose),
             EngineCommand::SetFilter(song.flags.filter_on),
+            EngineCommand::SetStSlides(song.flags.st_slides),
             EngineCommand::SetPlayerMode(song.flags.player_mode),
             EngineCommand::SetVolumesHex(song.flags.volumes_hex),
         ];
@@ -440,6 +442,10 @@ impl EngineHandle {
 
     pub fn set_filter(&self, on: bool) {
         self.send(EngineCommand::SetFilter(on));
+    }
+
+    pub fn set_st_slides(&self, on: bool) {
+        self.send(EngineCommand::SetStSlides(on));
     }
 
     pub fn set_player_mode(&self, mode: PlayerMode) {
