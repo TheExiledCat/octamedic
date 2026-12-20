@@ -205,7 +205,7 @@ mod tests {
 
     use super::*;
 
-    const DEFAULT_KEYS: [&str; 14] = [
+    const DEFAULT_KEYS: [&str; 15] = [
         "video",
         "graphics",
         "profiler",
