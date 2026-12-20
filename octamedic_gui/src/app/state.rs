@@ -835,7 +835,8 @@ impl AppState {
         self.connect_midi_input();
     }
 
-    /// SEND SYNC: whether a MIDI clock pulse goes out every tick.
+    /// SEND SYNC: whether the MIDI clock, and start, continue and stop with the song position,
+    /// go out.
     pub fn midi_send_sync(&self) -> bool {
         return self.midi.send_sync;
     }
