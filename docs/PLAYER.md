@@ -180,7 +180,8 @@ same as before (decimal 40 becomes hex 28), like OctaMED. `volume_from_argument`
 Where this differs from the manual or isn't in it:
 
 - 09 and 0FF8/0FF9 change the engine only. The tempo and FILTER button in the play panel keep
-  showing the song's settings.
+  showing the song's settings. 09 lasts until the song is played again or the tempo is changed in
+  the panel, so every play starts from the song's secondary tempo.
 - The target period of 03 and 0FFD is worked out like a normal note with the track's instrument,
   and doesn't follow the octave copies of a multi-octave sample.
 - On a MIDI instrument the effects use the channel of the track's current instrument. Stopping

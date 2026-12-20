@@ -123,6 +123,7 @@ pub struct OctamedicEngine {
     note_volumes: [u8; MAX_TRACKS],
     holds: [Hold; MAX_TRACKS],
     line_effects: [LineEffect; MAX_TRACKS],
+    secondary_tempo: Option<u8>,
     // set by a line's command, which stops the song once the line has played
     stop_after_line: bool,
     active_instrument: Option<InstrumentId>,
@@ -192,6 +193,7 @@ impl OctamedicEngine {
             note_volumes: [0; MAX_TRACKS],
             holds: [Hold::default(); MAX_TRACKS],
             line_effects: [LineEffect::default(); MAX_TRACKS],
+            secondary_tempo: None,
             stop_after_line: false,
             active_instrument: None,
         };
@@ -340,7 +342,10 @@ impl OctamedicEngine {
             EngineCommand::SetSequence { sequence } => self.sequence = sequence,
             EngineCommand::QueueSequenceIndex(index) => self.queued_sequence_index = index,
             EngineCommand::SetInstrument { id, instrument } => self.set_instrument(id, instrument),
-            EngineCommand::SetTempo(tempo) => self.tempo = tempo,
+            EngineCommand::SetTempo(tempo) => {
+                self.tempo = tempo;
+                self.secondary_tempo = None;
+            }
             EngineCommand::SetMachine(machine) => {
                 self.machine = machine;
                 self.renderer.set_clock(machine);
@@ -472,6 +477,7 @@ impl OctamedicEngine {
         self.clock = Some(Clock { tick: 0 });
         self.frames_until_tick = 0.0;
         self.clock_pulses_owed = 0.0;
+        self.secondary_tempo = None;
         // from the top is a start, from anywhere else the song carries on from where it is
         let from_top = self.position.sequence_index == 0 && self.position.row == 0;
         self.send_midi(&[if from_top { MIDI_START } else { MIDI_CONTINUE }]);
@@ -541,6 +547,7 @@ impl OctamedicEngine {
         self.status.set_play_mode(PlayMode::Paused);
         self.release_all();
         self.line_effects = [LineEffect::default(); MAX_TRACKS];
+        self.secondary_tempo = None;
         for track in 0..MAX_TRACKS {
             if self.voices[track].bender != BENDER_CENTRE {
                 self.set_bender(track, BENDER_CENTRE);
@@ -562,12 +569,10 @@ impl OctamedicEngine {
     }
 
     fn ticks_per_line(&self) -> u32 {
-        /* return self
-        .effect_command_handler
-        .speed()
-        .unwrap_or(self.tempo.ticks_per_line)
-        .max(1); */
-        return self.tempo.ticks_per_line.max(1) as u32;
+        return self
+            .secondary_tempo
+            .unwrap_or(self.tempo.ticks_per_line)
+            .max(1) as u32;
     }
 
     fn frames_per_tick(&self) -> f64 {
@@ -773,7 +778,7 @@ impl OctamedicEngine {
             Some(SampledAction::SetVolume) => self.set_volume(track, argument),
             Some(SampledAction::SecondaryTempo) => {
                 if (1..=MAX_TICKS_PER_LINE).contains(&argument) {
-                    self.tempo.ticks_per_line = argument;
+                    self.secondary_tempo = Some(argument);
                 }
             }
             Some(SampledAction::FilterOff) => self.renderer.set_filter(false),
@@ -3228,6 +3233,25 @@ mod tests {
         let lines = [(0, 0, 0x09, 0x01), (1, 13, 0, 0)];
         let ticks = sampled_ticks(|_| {}, &lines, 6, 3);
         assert_eq!(periods(&ticks), [0, 428, 428]);
+    }
+
+    #[test]
+    fn secondary_tempo_lasts_only_until_the_song_is_played_again() {
+        let (mut engine, commands, status) = engine();
+        let lines = [(2, 0, 0x09, 0x01)];
+        start_lines(&commands, &lines, 4);
+        run(&mut engine, 100 * 14);
+        assert_eq!(status.row(), 7);
+        commands.send(EngineCommand::Stop).unwrap();
+        commands
+            .send(EngineCommand::PlayPattern {
+                pattern: PatternId(0),
+                row: 0,
+                looping: false,
+            })
+            .unwrap();
+        run(&mut engine, 100 * 8);
+        assert_eq!(status.row(), 1);
     }
 
     #[test]
