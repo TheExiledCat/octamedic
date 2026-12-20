@@ -32,6 +32,7 @@ pub mod state;
 pub mod status_bar;
 pub mod title_bar;
 pub mod transpose;
+pub mod update_dialog;
 pub mod window_shape;
 
 // NTSC is the PAL screen with the bottom cut off, so the footer goes first

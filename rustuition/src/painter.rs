@@ -96,12 +96,19 @@ impl<'a> Painter<'a> {
 
     /// Draws `text` in `font`.
     pub fn text_in_font(&mut self, x: i32, y: i32, text: &str, pen: Pen, font: Font) {
-        self.glyphs(x, y, text, pen, font, [1.0, 1.0]);
+        let color = self.color(pen);
+        self.glyphs(x, y, text, color, font, [1.0, 1.0]);
+    }
+
+    /// Draws Topaz `text` in a colour that isn't in the palette.
+    pub fn text_colored(&mut self, x: i32, y: i32, text: &str, color: Rgba) {
+        self.glyphs(x, y, text, color, Font::TOPAZ, [1.0, 1.0]);
     }
 
     /// Draws Topaz `text` scaled, rounded to whole pixels.
     pub fn text_scaled(&mut self, x: i32, y: i32, text: &str, pen: Pen, scale: [f32; 2]) {
-        self.glyphs(x, y, text, pen, Font::TOPAZ, scale);
+        let color = self.color(pen);
+        self.glyphs(x, y, text, color, Font::TOPAZ, scale);
     }
 
     /// Draws a line cut to fit `rect` and lined up in it.
@@ -218,7 +225,7 @@ impl<'a> Painter<'a> {
     }
 
     // rounds to whole pixels so scaled text stays sharp
-    fn glyphs(&mut self, x: i32, y: i32, text: &str, pen: Pen, font: Font, scale: [f32; 2]) {
+    fn glyphs(&mut self, x: i32, y: i32, text: &str, color: Rgba, font: Font, scale: [f32; 2]) {
         let scaled = |pixels: i32, axis: usize| font::scale_pixels(pixels, scale[axis]);
         let mut advance = 0;
         for c in text.chars() {
@@ -230,7 +237,7 @@ impl<'a> Painter<'a> {
                     for (start, width) in font::runs(bits) {
                         let left = scaled(ink + start, 0);
                         let run_width = scaled(ink + start + width, 0) - left;
-                        self.fill(Rect::new(x + left, y + top, run_width, height), pen);
+                        self.fill_color(Rect::new(x + left, y + top, run_width, height), color);
                     }
                 }
             }

@@ -36,6 +36,7 @@ use crate::{
         profiling::{self, ProfilerConditions, Profiling},
         prompt, screen,
         state::AppState,
+        update_dialog,
         window_shape::WindowShape,
     },
     crash_log,
@@ -401,7 +402,7 @@ impl App {
         };
         match check.try_recv() {
             Ok(release) => {
-                self.state.notify(release.announcement());
+                update_dialog::open(&mut self.state, &release);
                 self.update_check = None;
             }
             Err(TryRecvError::Disconnected) => self.update_check = None,

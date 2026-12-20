@@ -40,8 +40,12 @@ pub struct Release {
 }
 
 impl Release {
+    pub fn headline(&self) -> String {
+        return format!("OctaMEDIC {} is out.", self.version);
+    }
+
     pub fn announcement(&self) -> String {
-        return format!("OctaMEDIC {} is out. {}", self.version, self.url);
+        return format!("{} {}", self.headline(), self.url);
     }
 }
 

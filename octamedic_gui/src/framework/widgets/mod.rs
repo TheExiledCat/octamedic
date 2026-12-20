@@ -1,5 +1,5 @@
 use rustuition::{
-    gadgets::{button, dialog, reorderable_list, slider, stepped_slider, textbox},
+    gadgets::{button, dialog, link, reorderable_list, slider, stepped_slider, textbox},
     palette::Pen,
 };
 
@@ -18,6 +18,7 @@ pub use toggle_group::ToggleGroup;
 pub type Button = button::Button<AppState, Event>;
 pub type Dialog = dialog::Dialog<AppState, Event>;
 pub type DialogFields<'a> = dialog::DialogFields<'a, AppState, Event>;
+pub type Link = link::Link<AppState>;
 pub type Slider = slider::Slider<AppState, Event>;
 pub type SteppedSlider = stepped_slider::SteppedSlider<AppState, Event>;
 pub type Textbox = textbox::Textbox<AppState, Event>;

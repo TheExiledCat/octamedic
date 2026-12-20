@@ -41,6 +41,11 @@ impl Clickable {
         self.hovered = false;
     }
 
+    /// Whether the pointer is over it.
+    pub fn is_hovered(&self) -> bool {
+        return self.hovered;
+    }
+
     /// Whether a mouse button pressed on it is still held, wherever the pointer is.
     pub fn is_held(&self) -> bool {
         return self.pressed.is_some();

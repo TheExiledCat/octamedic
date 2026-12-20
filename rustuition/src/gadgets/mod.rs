@@ -1,6 +1,7 @@
 pub mod button;
 pub mod dialog;
 pub mod grid;
+pub mod link;
 pub mod reorderable_list;
 pub mod slider;
 pub mod stepped_slider;
