@@ -317,7 +317,8 @@ pub struct AppState {
     midi_listener: Option<MidiPortListener>,
     // copies of what the engine sends to the MIDI output, for the debug console
     midi_sent: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
-    // the MIDI notes that are down, and the track each one plays on, for letting go of it
+    // the MIDI keys that are down and still have their note playing, and the track it plays on,
+    // for letting go of it. one at most for each track
     midi_notes: Vec<(u8, usize)>,
 }
 
@@ -973,7 +974,10 @@ impl AppState {
         let note = OctamedicNote { value };
         let cursor = self.cursor;
         self.play_note(cursor.track, note);
-        self.midi_notes.retain(|&(held, _)| held != midi_note);
+        // a track plays one note at a time, so a key still down there no longer has a note to let
+        // go of. otherwise it would cut this one off when it comes up
+        self.midi_notes
+            .retain(|&(held, track)| held != midi_note && track != cursor.track);
         self.midi_notes.push((midi_note, cursor.track));
         let writes = cursor.edit_mode && cursor.column == 0;
         if !writes || self.main_mode != MainMode::BlockEditor {
@@ -2764,20 +2768,40 @@ mod tests {
         let mut state = state();
         state.cursor.track = 2;
         state.midi_note_on(60);
+        state.cursor.track = 3;
         state.midi_note_on(64);
         state.midi_note_off(60);
-        assert_eq!(state.midi_notes, [(64, 2)]);
+        assert_eq!(state.midi_notes, [(64, 3)]);
         state.midi_note_off(70);
         state.midi_note_on(64);
-        assert_eq!(state.midi_notes, [(64, 2)]);
+        assert_eq!(state.midi_notes, [(64, 3)]);
         state.midi_note_off(64);
         assert!(state.midi_notes.is_empty());
+    }
+
+    #[test]
+    fn a_midi_key_whose_track_a_later_one_took_has_nothing_to_let_go_of() {
+        let mut state = state();
+        // C, then E on the same track while C is still down
+        state.midi_note_on(60);
+        state.midi_note_on(64);
+        assert_eq!(state.midi_notes, [(64, 0)]);
+        // C coming up leaves E playing
+        state.midi_note_off(60);
+        assert_eq!(state.midi_notes, [(64, 0)]);
+        // a key on another track is its own
+        state.cursor.track = 1;
+        state.midi_note_on(67);
+        assert_eq!(state.midi_notes, [(64, 0), (67, 1)]);
+        state.midi_note_off(64);
+        assert_eq!(state.midi_notes, [(67, 1)]);
     }
 
     #[test]
     fn turning_midi_off_lets_go_of_the_notes_that_are_down() {
         let mut state = state();
         state.midi_note_on(60);
+        state.cursor.track = 1;
         state.midi_note_on(64);
         assert_eq!(state.midi_notes.len(), 2);
         state.set_midi_active(false);
