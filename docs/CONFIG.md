@@ -164,7 +164,7 @@ The crash log says which backend was asked for and which graphics card and drive
 ### `check_updates`
 
 `true` (the default) or `false`. When OctaMEDIC starts it asks GitHub in the background whether a
-newer release exists, and shows "OctaMEDIC x.y.z is out" in a dialog with a link to the release if
+newer release exists, and shows "OctaMEDIC x.y.z is out" in a dialog with Patch notes and Download buttons if
 so. Nothing is sent but the request, and being offline just skips it. With `false` it never
 connects. `mmd_cli` does the same and prints the line to stderr; `--no-update-check` skips it.
 

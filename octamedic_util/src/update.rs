@@ -40,6 +40,7 @@ impl fmt::Display for Version {
 pub struct Release {
     pub version: Version,
     pub url: String,
+    pub assets: Vec<String>,
 }
 
 impl Release {
@@ -47,9 +48,58 @@ impl Release {
         return format!("OctaMEDIC {} is out.", self.version);
     }
 
+    pub fn download_url(&self, program: &str) -> Option<String> {
+        return self.download_url_for(program, &current_target()?);
+    }
+
+    pub fn download_url_for(&self, program: &str, target: &str) -> Option<String> {
+        let prefix = format!("octamedic-{program}-v");
+        let suffix = format!("-{target}.zip");
+        return self
+            .assets
+            .iter()
+            .find(|asset| {
+                let name = asset.rsplit('/').next().unwrap_or("");
+                name.starts_with(&prefix) && name.ends_with(&suffix)
+            })
+            .cloned();
+    }
+
     pub fn announcement(&self) -> String {
         return format!("{} {}", self.headline(), self.url);
     }
+}
+
+pub fn current_target() -> Option<String> {
+    return target_for(std::env::consts::ARCH, std::env::consts::OS);
+}
+
+pub fn target_for(arch: &str, os: &str) -> Option<String> {
+    let arch = match arch {
+        "x86_64" | "aarch64" => arch,
+        _ => return None,
+    };
+    let system = match os {
+        "windows" => "pc-windows-msvc",
+        "macos" => "apple-darwin",
+        "linux" => "unknown-linux-gnu",
+        _ => return None,
+    };
+    return Some(format!("{arch}-{system}"));
+}
+
+fn json_strings(json: &str, key: &str) -> Vec<String> {
+    let marker = format!("\"{key}\"");
+    let mut found = Vec::new();
+    let mut rest = json;
+    while let Some(at) = rest.find(&marker) {
+        rest = &rest[at..];
+        if let Some(value) = json_string(rest, key) {
+            found.push(value);
+        }
+        rest = &rest[marker.len()..];
+    }
+    return found;
 }
 
 fn json_string(json: &str, key: &str) -> Option<String> {
@@ -64,6 +114,7 @@ pub fn parse_release(json: &str) -> Option<Release> {
     return Some(Release {
         version: Version::parse(&json_string(json, "tag_name")?)?,
         url: json_string(json, "html_url")?,
+        assets: json_strings(json, "browser_download_url"),
     });
 }
 
@@ -138,6 +189,80 @@ mod tests {
             release.announcement(),
             "OctaMEDIC 0.2.0 is out. https://github.com/TheExiledCat/octamedic/releases/tag/v0.2.0"
         );
+    }
+
+    const BASE: &str = "https://github.com/TheExiledCat/octamedic/releases/download/v0.2.0/";
+
+    fn with_assets() -> Release {
+        let names = [
+            "octamedic-cli-v0.2.0-x86_64-pc-windows-msvc.zip",
+            "octamedic-gui-v0.2.0-x86_64-pc-windows-msvc.zip",
+            "octamedic-gui-v0.2.0-aarch64-apple-darwin.zip",
+            "octamedic-gui-v0.2.0-x86_64-unknown-linux-gnu.zip",
+        ];
+        let assets: Vec<String> = names
+            .iter()
+            .map(|name| format!(r#"{{"name": "{name}", "browser_download_url": "{BASE}{name}"}}"#))
+            .collect();
+        let json = format!(
+            r#"{{"tag_name": "v0.2.0", "html_url": "https://github.com/x/y", "assets": [{}]}}"#,
+            assets.join(", ")
+        );
+        return parse_release(&json).unwrap();
+    }
+
+    #[test]
+    fn reads_every_asset_url() {
+        let release = with_assets();
+        assert_eq!(release.assets.len(), 4);
+        assert_eq!(
+            release.assets[1],
+            format!("{BASE}octamedic-gui-v0.2.0-x86_64-pc-windows-msvc.zip")
+        );
+        assert!(parse_release(RESPONSE).unwrap().assets.is_empty());
+    }
+
+    #[test]
+    fn picks_the_zip_for_the_program_and_target() {
+        let release = with_assets();
+        let gui = |target| release.download_url_for("gui", target);
+        assert_eq!(
+            gui("x86_64-pc-windows-msvc"),
+            Some(format!(
+                "{BASE}octamedic-gui-v0.2.0-x86_64-pc-windows-msvc.zip"
+            ))
+        );
+        assert_eq!(
+            gui("aarch64-apple-darwin"),
+            Some(format!(
+                "{BASE}octamedic-gui-v0.2.0-aarch64-apple-darwin.zip"
+            ))
+        );
+        assert_eq!(
+            release.download_url_for("cli", "x86_64-pc-windows-msvc"),
+            Some(format!(
+                "{BASE}octamedic-cli-v0.2.0-x86_64-pc-windows-msvc.zip"
+            ))
+        );
+        assert_eq!(gui("aarch64-unknown-linux-gnu"), None);
+    }
+
+    #[test]
+    fn maps_architecture_and_system_to_a_target() {
+        assert_eq!(
+            target_for("x86_64", "windows").as_deref(),
+            Some("x86_64-pc-windows-msvc")
+        );
+        assert_eq!(
+            target_for("aarch64", "macos").as_deref(),
+            Some("aarch64-apple-darwin")
+        );
+        assert_eq!(
+            target_for("x86_64", "linux").as_deref(),
+            Some("x86_64-unknown-linux-gnu")
+        );
+        assert_eq!(target_for("riscv64", "linux"), None);
+        assert_eq!(target_for("x86_64", "freebsd"), None);
     }
 
     #[test]
