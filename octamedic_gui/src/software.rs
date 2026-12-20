@@ -2,6 +2,7 @@ use std::{
     convert::Infallible,
     num::NonZeroU32,
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -373,6 +374,8 @@ impl SoftwareRunner {
                     self.shell.window.request_redraw();
                 }
             }
+            // a MIDI message came in
+            Event::UserEvent(()) => self.app.take_midi(),
             Event::RedrawRequested(_) => {
                 if !self.redraw_asked {
                     self.shown.forget();
@@ -426,7 +429,7 @@ pub fn run_software(
     let surface = unsafe { softbuffer::Surface::new(&context, &window) }
         .map_err(|error| GameError::RenderError(error.to_string()))?;
     let drawable_size = size_array(window.inner_size());
-    let app = App::new(
+    let mut app = App::new(
         drawable_size,
         "software",
         project,
@@ -435,6 +438,14 @@ pub fn run_software(
         errors.to_vec(),
     )
     .map_err(|error| GameError::ResourceLoadError(error.to_string()))?;
+    // the loop sleeps until the next frame or an event, so a MIDI key would otherwise wait for
+    // the frame
+    let proxy = Mutex::new(event_loop.create_proxy());
+    app.set_midi_waker(Arc::new(move || {
+        if let Ok(proxy) = proxy.lock() {
+            let _ = proxy.send_event(());
+        }
+    }));
     icon::set_window_icons(&window)?;
     if let Err(error) = system_clipboard::install() {
         crash_log::note(error);
