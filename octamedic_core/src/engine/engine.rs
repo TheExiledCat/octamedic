@@ -475,7 +475,8 @@ impl OctamedicEngine {
     // from the top is a start. from anywhere else the song carries on, from the position sent
     // first. like the clock, only with SEND SYNC: OctaMED sends sync only with Send Sync on
     fn send_start(&mut self, mode: PlayMode) {
-        let from_top = self.position.sequence_index == 0 && self.position.row == 0;
+        let in_song = matches!(mode, PlayMode::Song | PlayMode::SongLoop);
+        let from_top = self.position.row == 0 && (!in_song || self.position.sequence_index == 0);
         if from_top {
             self.send_midi(&[MIDI_START]);
             return;
@@ -502,7 +503,7 @@ impl OctamedicEngine {
             .map(|pattern| pattern.line_count())
             .sum();
         let lines = lines_before + self.position.row;
-        return (lines * 4 / self.tempo.lines_per_beat.max(1) as usize) as u32;
+        return ((lines * 4 / self.tempo.lines_per_beat.max(1) as usize) as u32).min(0x3FFF);
     }
 
     // the block's sequence position and line count, if playback can move there
@@ -2313,6 +2314,35 @@ mod tests {
         commands.send(EngineCommand::Stop).unwrap();
         run(&mut engine, 1);
         assert!(transport(&sent).is_empty());
+    }
+
+    #[test]
+    fn a_block_from_row_zero_starts_whatever_the_song_cursor_says() {
+        let (mut engine, commands, sent) = sync_engine(4);
+        let sequence = vec![PatternId(0), PatternId(0)];
+        commands
+            .send(EngineCommand::SetPattern {
+                id: PatternId(0),
+                pattern: Arc::new(pattern(4, &[])),
+            })
+            .unwrap();
+        commands
+            .send(EngineCommand::SetSequence { sequence })
+            .unwrap();
+        commands
+            .send(EngineCommand::PlaySong {
+                sequence_start: 1,
+                row: 0,
+                looping: false,
+            })
+            .unwrap();
+        run(&mut engine, 1);
+        commands.send(EngineCommand::Stop).unwrap();
+        run(&mut engine, 1);
+        sent.try_iter().for_each(drop);
+        play_block(&commands, 4, 0);
+        run(&mut engine, 1);
+        assert_eq!(transport(&sent)[0], [MIDI_START]);
     }
 
     #[test]
