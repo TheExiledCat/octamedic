@@ -521,7 +521,7 @@ mod tests {
             settings: Default::default(),
         });
         let (mut app, _) = app_with(config, None, true);
-        assert_eq!(app.items().len(), 2 + 14 + 1);
+        assert_eq!(app.items().len(), 2 + 15 + 1);
         app.selected = app.items().len() - 1;
         let item = app.selected_item();
         assert_eq!(app.label_text(&item), "scanlines");

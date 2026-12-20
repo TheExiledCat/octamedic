@@ -52,6 +52,7 @@ about OctaMEDIC feeling slow.
 video = "pal"
 graphics = "auto"
 profiler = true
+check_updates = true
 fullscreen = false
 
 [input]
@@ -159,6 +160,13 @@ octamedic_gui.exe
 ```
 
 The crash log says which backend was asked for and which graphics card and driver were picked.
+
+### `check_updates`
+
+`true` (the default) or `false`. When OctaMEDIC starts it asks GitHub in the background whether a
+newer release exists, and shows "OctaMEDIC x.y.z is out" with the link in the notification bar if
+so. Nothing is sent but the request, and being offline just skips it. With `false` it never
+connects. `mmd_cli` does the same and prints the line to stderr; `--no-update-check` skips it.
 
 ### `profiler`
 

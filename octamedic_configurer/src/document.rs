@@ -209,6 +209,7 @@ mod tests {
         "video",
         "graphics",
         "profiler",
+        "check_updates",
         "fullscreen",
         "input.device",
         "input.channel",
@@ -290,7 +291,7 @@ mod tests {
             .unwrap()
             .insert("latency".to_owned(), Value::Float(0.5));
         let keys = document.keys();
-        assert_eq!(keys[4], "pixel_size");
+        assert_eq!(keys[5], "pixel_size");
         assert!(keys.contains(&"output.latency".to_owned()));
     }
 
@@ -299,9 +300,9 @@ mod tests {
         let file = table("theme = \"dark\"\n[input]\nboost = 2\n[look]\nsize = 3\n");
         let document = Document::new(&Config::default(), Some(&file));
         let keys = document.keys();
-        assert_eq!(keys[3], "fullscreen");
-        assert_eq!(keys[4], "theme");
-        assert_eq!(keys.iter().position(|k| k == "input.boost"), Some(9));
+        assert_eq!(keys[4], "fullscreen");
+        assert_eq!(keys[5], "theme");
+        assert_eq!(keys.iter().position(|k| k == "input.boost"), Some(10));
         assert_eq!(&keys[keys.len() - 2..], ["midi.output", "look.size"]);
         assert_eq!(document.get("theme"), Some(&Value::String("dark".into())));
         assert_eq!(document.get("input.boost"), Some(&Value::Integer(2)));
