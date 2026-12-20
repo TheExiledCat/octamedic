@@ -1,7 +1,13 @@
 use octamedic_util::{update::Release, url};
-use rustuition::gadgets::dialog::Label;
+use rustuition::{gadgets::dialog::Label, painter::text_width};
 
-use crate::{app::state::AppState, framework::widgets::Dialog};
+use crate::{
+    app::state::AppState,
+    framework::widgets::{Dialog, Link},
+};
+
+const MIN_WIDTH: i32 = 320;
+const MARGIN: i32 = 40;
 
 const OK: usize = 0;
 const PATCH_NOTES: usize = 1;
@@ -26,9 +32,16 @@ pub fn open(state: &mut AppState, release: &Release) {
         release.headline(),
         env!("CARGO_PKG_VERSION")
     );
+    let address = release.url.clone();
+    let width = (text_width(&address) + MARGIN).max(MIN_WIDTH);
+    let link = Link::new(address.clone()).on_click(move |_| {
+        url::open_url(&address);
+    });
     let release = release.clone();
     let dialog = Dialog::new("Update available")
+        .width(width)
         .with(Label::new(&text))
+        .with(link)
         .submit_button("OK")
         .submit_button("Patch notes")
         .submit_button("Download")
