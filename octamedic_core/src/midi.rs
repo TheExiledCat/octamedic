@@ -122,6 +122,9 @@ pub const MAX_OFFSET_MS: i32 = 200;
 pub const MIDI_START: u8 = 0xFA;
 pub const MIDI_CONTINUE: u8 = 0xFB;
 pub const MIDI_STOP: u8 = 0xFC;
+pub const SONG_POSITION: u8 = 0xF2;
+/// The furthest a song position pointer reaches, in 16ths.
+pub const MAX_SONG_POSITION: u32 = 0x3FFF;
 /// The controller that silences a channel.
 pub const ALL_NOTES_OFF: u8 = 123;
 /// One below MIDI's 36, which is OctaMED's C-1. C-3 is middle C, 60.
@@ -201,6 +204,17 @@ pub fn describe(direction: &str, bytes: &[u8]) -> Option<String> {
             Some(format!("MIDI {direction}: unknown {}", hex.join(" ")))
         }
     };
+}
+
+/// The song position pointer: how many 16ths from the start of the song to carry on from, as far
+/// as it reaches.
+pub fn song_position(sixteenths: u32) -> [u8; 3] {
+    let position = sixteenths.min(MAX_SONG_POSITION);
+    return [
+        SONG_POSITION,
+        (position & 0x7F) as u8,
+        (position >> 7) as u8,
+    ];
 }
 
 /// The OctaMED note for a MIDI one, `None` below C-1.
@@ -404,6 +418,18 @@ mod tests {
         for device in inputs.iter().chain(&outputs) {
             assert!(!device.id.is_empty());
         }
+    }
+
+    #[test]
+    fn a_song_position_is_in_two_7_bit_halves_low_first() {
+        assert_eq!(song_position(0), [SONG_POSITION, 0, 0]);
+        assert_eq!(song_position(130), [SONG_POSITION, 2, 1]);
+        assert_eq!(
+            song_position(MAX_SONG_POSITION),
+            [SONG_POSITION, 0x7F, 0x7F]
+        );
+        // past the furthest it reaches
+        assert_eq!(song_position(100_000), [SONG_POSITION, 0x7F, 0x7F]);
     }
 
     #[test]

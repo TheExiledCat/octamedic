@@ -37,7 +37,7 @@ pub enum EngineCommand {
     /// Moves the MIDI against the sound by this many milliseconds. Positive sends it later,
     /// negative earlier, which holds the sound back instead.
     SetMidiOffset(i32),
-    /// Sends a MIDI clock pulse on every tick.
+    /// Sends the MIDI clock, and start, continue and stop with the song position.
     SetSendSync(bool),
     /// Follows the MIDI clock coming in. Nothing reads it yet.
     SetExtSync(bool),
