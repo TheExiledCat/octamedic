@@ -41,7 +41,6 @@ impl Clickable {
         self.hovered = false;
     }
 
-    /// Whether the pointer is over it.
     pub fn is_hovered(&self) -> bool {
         return self.hovered;
     }

@@ -100,7 +100,6 @@ impl<'a> Painter<'a> {
         self.glyphs(x, y, text, color, font, [1.0, 1.0]);
     }
 
-    /// Draws Topaz `text` in a colour that isn't in the palette.
     pub fn text_colored(&mut self, x: i32, y: i32, text: &str, color: Rgba) {
         self.glyphs(x, y, text, color, Font::TOPAZ, [1.0, 1.0]);
     }

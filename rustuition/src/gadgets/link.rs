@@ -8,13 +8,10 @@ use crate::{
     target::Rgba,
 };
 
-/// What a link calls when it's clicked.
 pub trait LinkHandler<S>: FnMut(&mut S) + 'static {}
 
 impl<S, F: FnMut(&mut S) + 'static> LinkHandler<S> for F {}
 
-/// Text that underlines and turns blue under the pointer, and clicks when the left button is
-/// pressed on it. What a click does is up to the app, rustuition never opens anything itself.
 pub struct Link<S> {
     text: String,
     clickable: Clickable,
@@ -25,7 +22,6 @@ pub struct Link<S> {
 }
 
 impl<S> Link<S> {
-    /// A link showing `text`, in the background pen until the pointer's on it.
     pub fn new(text: impl Into<String>) -> Self {
         return Self {
             text: text.into(),
@@ -37,25 +33,21 @@ impl<S> Link<S> {
         };
     }
 
-    /// Runs `handler` on a left click.
     pub fn on_click(mut self, handler: impl LinkHandler<S>) -> Self {
         self.on_click = Some(Box::new(handler));
         return self;
     }
 
-    /// Draws the text in `pen` when the pointer's not on it.
     pub fn pen(mut self, pen: Pen) -> Self {
         self.pen = pen;
         return self;
     }
 
-    /// Draws the text in `color` when the pointer's on it.
     pub fn hover_color(mut self, color: Rgba) -> Self {
         self.hover_color = color;
         return self;
     }
 
-    /// Whether the pointer was on it at the last event.
     pub fn is_hovered(&self) -> bool {
         return self.clickable.is_hovered();
     }
