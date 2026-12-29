@@ -2276,7 +2276,7 @@ impl AppState {
     fn range_or_notify(&mut self) -> Option<BlockRange> {
         let range = self.active_range();
         if range.is_none() {
-            self.notify("No range");
+            self.notify("Please select range first.");
         }
         return range;
     }
@@ -3637,7 +3637,10 @@ mod tests {
         state.active_pattern = PatternId(1);
         assert_eq!(state.active_range(), None);
         state.copy_range();
-        assert_eq!(state.notification.as_deref(), Some("No range"));
+        assert_eq!(
+            state.notification.as_deref(),
+            Some("Please select range first.")
+        );
         state.extend_range(Cell { track: 1, line: 0 });
         assert_eq!(state.active_range(), None);
         state.active_pattern = PatternId(0);

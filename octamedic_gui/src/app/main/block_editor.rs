@@ -1834,7 +1834,10 @@ mod tests {
                 .value
         };
         press(&mut editor, &mut state, KeyCode::C, KeyMods::CTRL);
-        assert_eq!(state.notification.as_deref(), Some("No range"));
+        assert_eq!(
+            state.notification.as_deref(),
+            Some("Please select range first.")
+        );
         state.select_block_range();
         press(&mut editor, &mut state, KeyCode::C, KeyMods::CTRL);
         assert_eq!(state.notification.as_deref(), Some("Copy"));
