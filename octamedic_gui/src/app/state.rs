@@ -2219,6 +2219,7 @@ impl AppState {
             pattern.clear_range(range.tracks(), range.lines());
             self.clipboard.range = Some(cut);
         }
+        self.notify("Cut");
     }
 
     pub fn copy_range(&mut self) {
@@ -2228,6 +2229,7 @@ impl AppState {
         if let Some(pattern) = self.active_pattern() {
             self.clipboard.range = Some(pattern.copy_range(range.tracks(), range.lines()));
         }
+        self.notify("Copy");
     }
 
     pub fn paste_range(&mut self) {
@@ -2255,6 +2257,7 @@ impl AppState {
             pattern.paste_range(track, line, &buffer);
         }
         self.clipboard.range = Some(buffer);
+        self.notify("Paste");
     }
 
     pub fn clear_range(&mut self) {
