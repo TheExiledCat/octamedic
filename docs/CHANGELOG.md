@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.2.1 - 2026-12-29
+
+A hotfix for the block and play sequence buttons, plus range shortcuts.
+
+### Added
+
+- **Ctrl+C, Ctrl+X and Ctrl+V** in the block editor copy, cut and paste the range, like the range
+  buttons
+- The notification bar says what was done on every copy, cut and paste of a range, track or
+  block, for example "Copy Track" or "Paste Block"
+- An **empty slot** after the last entry of the play sequence list, as in OctaMED. Next from the
+  last entry moves onto it. There, + writes block 00, - deletes the previous entry, INS writes
+  00, INS with the arrow writes the current block, and DEL does nothing. It stays selected while
+  the song plays
+
+### Changed
+
+- Copying or cutting a range with none selected now says "Please select range first."
+
+### Fixed
+
+- **NEW BLOCK** and **DEF** only create the block now. They no longer add it to the play sequence
+  or switch to it. **NEW HERE** still inserts the block before the current one, renumbers the
+  sequence and selects it
+
 ## v0.2.0 - 2026-12-20
 
 Pitch and volume effects, STS, a notice when a new version is out, and fixes for MIDI keyboards,
