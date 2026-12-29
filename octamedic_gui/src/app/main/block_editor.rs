@@ -1840,13 +1840,13 @@ mod tests {
         );
         state.select_block_range();
         press(&mut editor, &mut state, KeyCode::C, KeyMods::CTRL);
-        assert_eq!(state.notification.as_deref(), Some("Copy"));
+        assert_eq!(state.notification.as_deref(), Some("Copy Range"));
         state.cursor.track = 1;
         press(&mut editor, &mut state, KeyCode::V, KeyMods::CTRL);
-        assert_eq!(state.notification.as_deref(), Some("Paste"));
+        assert_eq!(state.notification.as_deref(), Some("Paste Range"));
         assert_eq!(note(&state, 1), 13);
         press(&mut editor, &mut state, KeyCode::X, KeyMods::CTRL);
-        assert_eq!(state.notification.as_deref(), Some("Cut"));
+        assert_eq!(state.notification.as_deref(), Some("Cut Range"));
         assert_eq!(note(&state, 0), 0);
     }
 

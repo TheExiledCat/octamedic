@@ -2072,6 +2072,7 @@ impl AppState {
         if let Some(pattern) = self.active_pattern_mut() {
             pattern.clear_track(track);
         }
+        self.notify("Cut Track");
     }
 
     pub fn copy_track(&mut self) {
@@ -2079,6 +2080,7 @@ impl AppState {
         if let Some(pattern) = self.active_pattern() {
             self.clipboard.track = Some(pattern.copy_track(track));
         }
+        self.notify("Copy Track");
     }
 
     pub fn paste_track(&mut self) {
@@ -2091,6 +2093,7 @@ impl AppState {
             pattern.paste_track(track, &buffer);
         }
         self.clipboard.track = Some(buffer);
+        self.notify("Paste Track");
     }
 
     pub fn swap_track(&mut self) {
@@ -2120,6 +2123,7 @@ impl AppState {
         if let Some(pattern) = self.active_pattern_mut() {
             pattern.clear();
         }
+        self.notify("Cut Block");
     }
 
     pub fn copy_block(&mut self) {
@@ -2128,6 +2132,7 @@ impl AppState {
             copy.name.clear();
             self.clipboard.block = Some(copy);
         }
+        self.notify("Copy Block");
     }
 
     // the block takes the copied one's size too, so pasting into a new block makes an exact copy
@@ -2141,6 +2146,7 @@ impl AppState {
             pattern.lines = lines;
         }
         self.clamp_cursor_to_active_pattern();
+        self.notify("Paste Block");
     }
 
     pub fn swap_block(&mut self) {
@@ -2223,7 +2229,7 @@ impl AppState {
             pattern.clear_range(range.tracks(), range.lines());
             self.clipboard.range = Some(cut);
         }
-        self.notify("Cut");
+        self.notify("Cut Range");
     }
 
     pub fn copy_range(&mut self) {
@@ -2233,7 +2239,7 @@ impl AppState {
         if let Some(pattern) = self.active_pattern() {
             self.clipboard.range = Some(pattern.copy_range(range.tracks(), range.lines()));
         }
-        self.notify("Copy");
+        self.notify("Copy Range");
     }
 
     pub fn paste_range(&mut self) {
@@ -2261,7 +2267,7 @@ impl AppState {
             pattern.paste_range(track, line, &buffer);
         }
         self.clipboard.range = Some(buffer);
-        self.notify("Paste");
+        self.notify("Paste Range");
     }
 
     pub fn clear_range(&mut self) {
