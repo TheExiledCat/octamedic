@@ -315,6 +315,7 @@ mod tests {
         let mut state = state();
         put(&mut state, 0, 0, 13, 1);
         state.new_block();
+        state.active_pattern = PatternId(1);
         put(&mut state, 0, 0, 13, 1);
         state.update();
         state.transpose_notes(Affect::Song, false, 1);

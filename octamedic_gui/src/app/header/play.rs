@@ -252,7 +252,7 @@ impl Gadget<AppState, Event> for Sequencer {
         painter.fill(rows[ACTIVE_ROW], Pen::SHADOW);
         // a loaded song can have an empty sequence
         let shown = sequence
-            .get(active - previous..=active + next)
+            .get(active - previous..(active + next + 1).min(sequence.len()))
             .unwrap_or_default();
         for (row, entry) in rows[ACTIVE_ROW - previous..].iter().zip(shown) {
             painter.line_in(
