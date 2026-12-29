@@ -1347,6 +1347,7 @@ impl AppState {
         let line = self.cursor.line;
         match start {
             PlayStart::Song => self.play_song(0, 0),
+            PlayStart::ContinueSong if self.on_empty_sequence_slot() => return,
             PlayStart::ContinueSong => self.play_song(self.active_sequence_index, line),
             PlayStart::Block => self.play_pattern(self.active_pattern, 0),
             PlayStart::ContinueBlock => self.play_pattern(self.active_pattern, line),
@@ -1448,23 +1449,38 @@ impl AppState {
     }
 
     pub fn next_sequence(&mut self) -> PatternId {
-        return self.set_sequence(self.active_sequence_index.saturating_add(1));
+        let slot = self.song().sequence().len();
+        return self.go_to_sequence(self.active_sequence_index.saturating_add(1).min(slot));
     }
 
     pub fn prev_sequence(&mut self) -> PatternId {
         return self.set_sequence(self.active_sequence_index.saturating_sub(1));
     }
 
-    // returns block 0 when the sequence is empty. while a song plays, the move waits for the
-    // block playing to end
+    pub fn on_empty_sequence_slot(&self) -> bool {
+        return self.active_sequence_index >= self.song().sequence().len();
+    }
+
     pub fn set_sequence(&mut self, index: usize) -> PatternId {
+        let last = self.song().sequence().len().saturating_sub(1);
+        return self.go_to_sequence(index.min(last));
+    }
+
+    fn go_to_sequence(&mut self, index: usize) -> PatternId {
         self.keep_sequence_index_inside(index);
-        let block = self
+        let Some(block) = self
             .song()
             .sequence()
             .get(self.active_sequence_index)
             .copied()
-            .unwrap_or(PatternId::ZERO);
+        else {
+            if self.is_playing_song() {
+                self.queued_at_block = self.engine.status().blocks_played();
+                self.queued_sequence_index = Some(self.active_sequence_index);
+                self.engine.queue_sequence_index(None);
+            }
+            return self.active_pattern;
+        };
         if self.is_playing_song() {
             let playing = self.engine.status().sequence_index();
             let queued =
@@ -1489,7 +1505,10 @@ impl AppState {
     // after it
     fn follow_sequence(&mut self, playing: usize, blocks_played: usize) {
         match self.queued_sequence_index {
-            Some(queued) if blocks_played == self.queued_at_block => {
+            Some(queued)
+                if queued >= self.song().sequence().len()
+                    || blocks_played == self.queued_at_block =>
+            {
                 self.keep_sequence_index_inside(queued)
             }
             _ => {
@@ -1834,6 +1853,10 @@ impl AppState {
     }
 
     pub fn increment_sequence_pattern(&mut self) {
+        if self.on_empty_sequence_slot() {
+            self.write_empty_sequence_slot(PatternId::ZERO);
+            return;
+        }
         let active = self.active_sequence_index;
         let last = self.song().patterns().len().saturating_sub(1);
         let last = last.min(u8::MAX as usize) as u8;
@@ -1845,6 +1868,16 @@ impl AppState {
     }
 
     pub fn decrement_sequence_pattern(&mut self) {
+        if self.on_empty_sequence_slot() {
+            let len = self.song().sequence().len();
+            if len > 1 {
+                self.active_sequence_index = len - 1;
+                self.edit_sequence(|sequence| {
+                    sequence.pop();
+                });
+            }
+            return;
+        }
         let active = self.active_sequence_index;
         self.edit_sequence(|sequence| {
             if let Some(entry) = sequence.get_mut(active) {
@@ -1855,6 +1888,10 @@ impl AppState {
 
     // after the active entry, so there's a way to add to the end
     pub fn insert_sequence(&mut self, pattern: PatternId) {
+        if self.on_empty_sequence_slot() {
+            self.write_empty_sequence_slot(pattern);
+            return;
+        }
         let index = (self.active_sequence_index + 1).min(self.song().sequence().len());
         if self.song().sequence().len() >= MAX_SEQUENCE_ENTRIES {
             return;
@@ -1863,8 +1900,21 @@ impl AppState {
         self.edit_sequence(|sequence| sequence.insert(index, pattern));
     }
 
+    fn write_empty_sequence_slot(&mut self, pattern: PatternId) {
+        if self.song().sequence().len() >= MAX_SEQUENCE_ENTRIES {
+            return;
+        }
+        let index = self.song().sequence().len();
+        self.active_sequence_index = index;
+        self.edit_sequence(|sequence| sequence.push(pattern));
+    }
+
     // the last entry stays: OctaMED's sequence always plays something
     pub fn delete_sequence(&mut self, index: usize) {
+        let len = self.song().sequence().len();
+        if len > 1 && index == len - 1 && self.active_sequence_index == index {
+            self.active_sequence_index = index - 1;
+        }
         self.edit_sequence(|sequence| {
             if sequence.len() > 1 && index < sequence.len() {
                 sequence.remove(index);
@@ -1910,21 +1960,16 @@ impl AppState {
         return pattern;
     }
 
-    // appended to the sequence too, so it actually plays
     fn append_block(&mut self, pattern: OctamedicPattern) {
         if self.song().patterns.len() >= MAX_PATTERNS {
             self.notify("Too many blocks");
             return;
         }
         let index = self.song().patterns.len();
-        let id = self.song_mut().insert_pattern(index, pattern);
-        self.song_mut().sequence_mut().push(id);
-        self.active_pattern = id;
-        self.cursor = EditCursor::default();
+        self.song_mut().insert_pattern(index, pattern);
         self.send_all_to_engine();
     }
 
-    // not added to the sequence: the song still plays exactly what it did before
     fn insert_block_here(&mut self, pattern: OctamedicPattern) {
         if self.song().patterns.len() >= MAX_PATTERNS {
             self.notify("Too many blocks");
@@ -2178,6 +2223,7 @@ impl AppState {
             pattern.clear_range(range.tracks(), range.lines());
             self.clipboard.range = Some(cut);
         }
+        self.notify("Cut");
     }
 
     pub fn copy_range(&mut self) {
@@ -2187,6 +2233,7 @@ impl AppState {
         if let Some(pattern) = self.active_pattern() {
             self.clipboard.range = Some(pattern.copy_range(range.tracks(), range.lines()));
         }
+        self.notify("Copy");
     }
 
     pub fn paste_range(&mut self) {
@@ -2214,6 +2261,7 @@ impl AppState {
             pattern.paste_range(track, line, &buffer);
         }
         self.clipboard.range = Some(buffer);
+        self.notify("Paste");
     }
 
     pub fn clear_range(&mut self) {
@@ -2232,7 +2280,7 @@ impl AppState {
     fn range_or_notify(&mut self) -> Option<BlockRange> {
         let range = self.active_range();
         if range.is_none() {
-            self.notify("No range");
+            self.notify("Please select range first.");
         }
         return range;
     }
@@ -2249,8 +2297,8 @@ impl AppState {
     }
 
     fn keep_sequence_index_inside(&mut self, index: usize) {
-        let last = self.song().sequence().len().saturating_sub(1);
-        self.active_sequence_index = index.min(last);
+        let slot = self.song().sequence().len();
+        self.active_sequence_index = index.min(slot);
     }
 
     // the song without marking it changed, and the history beside it
@@ -2347,7 +2395,7 @@ impl AppState {
 
     fn edit_sequence(&mut self, edit: impl FnOnce(&mut Vec<PatternId>)) {
         edit(self.song_mut().sequence_mut());
-        self.set_sequence(self.active_sequence_index);
+        self.go_to_sequence(self.active_sequence_index);
         self.sequence_changed = true;
     }
 
@@ -2534,7 +2582,9 @@ mod tests {
         state.set_sequence(last + 10);
         assert_eq!(state.active_sequence_index, last);
         state.next_sequence();
-        assert_eq!(state.active_sequence_index, last);
+        assert_eq!(state.active_sequence_index, last + 1);
+        state.next_sequence();
+        assert_eq!(state.active_sequence_index, last + 1);
     }
 
     #[test]
@@ -2551,6 +2601,94 @@ mod tests {
         assert_eq!(state.active_sequence_index, 0);
         state.delete_sequence(0);
         assert_eq!(state.song().sequence().len(), 1);
+    }
+
+    #[test]
+    fn next_goes_to_the_empty_slot_but_end_does_not() {
+        let mut state = state();
+        state.set_sequence(usize::MAX);
+        assert_eq!(state.active_sequence_index, 0);
+        state.next_sequence();
+        assert_eq!(state.active_sequence_index, 1);
+        assert!(state.on_empty_sequence_slot());
+        state.next_sequence();
+        assert_eq!(state.active_sequence_index, 1);
+        state.set_sequence(usize::MAX);
+        assert_eq!(state.active_sequence_index, 0);
+        state.next_sequence();
+        state.prev_sequence();
+        assert_eq!(state.active_sequence_index, 0);
+    }
+
+    #[test]
+    fn plus_on_the_empty_slot_writes_block_zero() {
+        let mut state = state();
+        add_blocks(&mut state, 1);
+        state.active_pattern = PatternId(1);
+        state.next_sequence();
+        state.increment_sequence_pattern();
+        assert_eq!(state.song().sequence(), [PatternId(0), PatternId(0)]);
+        assert_eq!(state.active_sequence_index, 1);
+    }
+
+    #[test]
+    fn minus_on_the_empty_slot_deletes_the_previous_entry() {
+        let mut state = state();
+        state.insert_sequence(PatternId(0));
+        state.next_sequence();
+        assert!(state.on_empty_sequence_slot());
+        state.decrement_sequence_pattern();
+        assert_eq!(state.song().sequence(), [PatternId(0)]);
+        assert_eq!(state.active_sequence_index, 1);
+        assert!(state.on_empty_sequence_slot());
+    }
+
+    #[test]
+    fn delete_on_the_empty_slot_does_nothing() {
+        let mut state = state();
+        state.insert_sequence(PatternId(0));
+        state.next_sequence();
+        state.delete_sequence(state.active_sequence_index);
+        assert_eq!(state.song().sequence().len(), 2);
+        assert!(state.on_empty_sequence_slot());
+    }
+
+    #[test]
+    fn insert_on_the_empty_slot_writes_zero_or_the_current_block() {
+        let mut state = state();
+        add_blocks(&mut state, 1);
+        state.next_sequence();
+        state.insert_sequence(PatternId::ZERO);
+        assert_eq!(state.song().sequence(), [PatternId(0), PatternId(0)]);
+        assert_eq!(state.active_sequence_index, 1);
+        state.next_sequence();
+        state.active_pattern = PatternId(1);
+        state.insert_sequence(state.active_pattern);
+        assert_eq!(
+            state.song().sequence(),
+            [PatternId(0), PatternId(0), PatternId(1)]
+        );
+        assert_eq!(state.active_sequence_index, 2);
+    }
+
+    #[test]
+    fn the_empty_slot_stays_selected_while_playing() {
+        let mut state = state();
+        state.play_song(0, 0);
+        state.engine.status().set_play_mode(PlayMode::SongLoop);
+        state.next_sequence();
+        assert!(state.on_empty_sequence_slot());
+        state.engine.status().count_block();
+        state.follow_sequence(0, state.engine.status().blocks_played());
+        assert!(state.on_empty_sequence_slot());
+    }
+
+    #[test]
+    fn playing_from_the_empty_slot_does_nothing() {
+        let mut state = state();
+        state.next_sequence();
+        state.start(PlayStart::ContinueSong);
+        assert_eq!(state.started(), None);
     }
 
     fn add_blocks(state: &mut AppState, count: usize) {
@@ -3014,15 +3152,26 @@ mod tests {
     }
 
     #[test]
-    fn new_block_appends_and_selects_it() {
+    fn new_block_only_creates_the_block() {
         let mut state = state();
         state.active_pattern_mut().unwrap().set_line_count(10);
+        state.cursor.line = 4;
         state.new_block();
-        assert_eq!(state.active_pattern, PatternId(1));
+        assert_eq!(state.active_pattern, PatternId(0));
+        assert_eq!(state.cursor.line, 4);
         assert_eq!(state.song().patterns.len(), 2);
-        // matches the previously active block's dimensions, not the defaults
-        assert_eq!(state.active_pattern().unwrap().line_count(), 10);
-        assert_eq!(state.song().sequence(), [PatternId(0), PatternId(1)]);
+        let new = state.song().patterns()[1].clone();
+        assert_eq!(new.line_count(), 10);
+        assert_eq!(state.song().sequence(), [PatternId(0)]);
+    }
+
+    #[test]
+    fn new_default_block_only_creates_the_block() {
+        let mut state = state();
+        state.new_default_block();
+        assert_eq!(state.active_pattern, PatternId(0));
+        assert_eq!(state.song().patterns.len(), 2);
+        assert_eq!(state.song().sequence(), [PatternId(0)]);
     }
 
     #[test]
@@ -3030,7 +3179,7 @@ mod tests {
         let mut state = state();
         state.active_pattern_mut().unwrap().set_line_count(10);
         state.new_default_block();
-        assert_eq!(state.active_pattern().unwrap().line_count(), DEFAULT_LINES);
+        assert_eq!(state.song().patterns()[1].line_count(), DEFAULT_LINES);
     }
 
     #[test]
@@ -3041,8 +3190,7 @@ mod tests {
         state.new_block_here();
         assert_eq!(state.active_pattern, PatternId(0));
         assert_eq!(state.song().patterns.len(), 3);
-        // the old block 0 and 1 moved to 1 and 2; the new one isn't added to the sequence
-        assert_eq!(state.song().sequence(), [PatternId(1), PatternId(2)]);
+        assert_eq!(state.song().sequence(), [PatternId(1)]);
     }
 
     #[test]
@@ -3076,7 +3224,10 @@ mod tests {
         let mut state = state();
         state.new_block();
         state.new_block();
-        assert_eq!(state.song().sequence(), [0, 1, 2].map(PatternId));
+        state
+            .song_mut()
+            .sequence_mut()
+            .splice(.., [0, 1, 2].map(PatternId));
         state.active_pattern = PatternId(0);
         state.join_block();
         assert_eq!(state.song().sequence(), [0, 0, 1].map(PatternId));
@@ -3330,6 +3481,10 @@ mod tests {
         let mut state = state();
         state.new_block();
         state.new_block();
+        state
+            .song_mut()
+            .sequence_mut()
+            .splice(.., [0, 1, 2].map(PatternId));
         state.active_pattern = PatternId(1);
         state.delete_this_block();
         assert_eq!(state.song().sequence(), [0, 1].map(PatternId));
@@ -3498,7 +3653,10 @@ mod tests {
         state.active_pattern = PatternId(1);
         assert_eq!(state.active_range(), None);
         state.copy_range();
-        assert_eq!(state.notification.as_deref(), Some("No range"));
+        assert_eq!(
+            state.notification.as_deref(),
+            Some("Please select range first.")
+        );
         state.extend_range(Cell { track: 1, line: 0 });
         assert_eq!(state.active_range(), None);
         state.active_pattern = PatternId(0);
@@ -3528,13 +3686,13 @@ mod tests {
     fn default_blocks_have_eight_tracks_in_split_mode() {
         let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
         state.new_default_block();
-        assert_eq!(state.active_pattern().unwrap().track_count(), 4);
+        assert_eq!(state.song().patterns()[1].track_count(), 4);
         state.set_player_mode(PlayerMode::Split {
             channels: 6,
             hq: false,
         });
         state.new_default_block();
-        assert_eq!(state.active_pattern().unwrap().track_count(), 8);
+        assert_eq!(state.song().patterns()[2].track_count(), 8);
         state.new_default_block_here();
         assert_eq!(state.active_pattern().unwrap().track_count(), 8);
         // NEW copies the active block instead

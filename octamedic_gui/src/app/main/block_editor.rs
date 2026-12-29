@@ -124,6 +124,9 @@ pub enum EditorAction {
     CutBlock,
     CopyBlock,
     PasteBlock,
+    CutRange,
+    CopyRange,
+    PasteRange,
     // SLIDE: VOL
     VolumeSlide,
     Undo,
@@ -192,6 +195,9 @@ impl BlockEditor {
             .bind(Key::amiga(KeyCode::O), VolumeSlide, "Volume slide")
             .bind(Key::shift(KeyCode::Return), HoldChord, "Hold chord")
             .bind(Key::shift(KeyCode::NumpadEnter), HoldChord, "Hold chord")
+            .bind(Key::ctrl(KeyCode::X), CutRange, "Cut range")
+            .bind(Key::ctrl(KeyCode::C), CopyRange, "Copy range")
+            .bind(Key::ctrl(KeyCode::V), PasteRange, "Paste range")
             .bind(Key::ctrl(KeyCode::Z), Undo, "Undo")
             .bind(Key::ctrl(KeyCode::Y), Redo, "Redo")
             .bind(
@@ -586,6 +592,9 @@ impl KeyActions for BlockEditor {
             CutBlock => state.cut_block(),
             CopyBlock => state.copy_block(),
             PasteBlock => state.paste_block(),
+            CutRange => state.cut_range(),
+            CopyRange => state.copy_range(),
+            PasteRange => state.paste_range(),
             VolumeSlide => state.slide_volume(),
             Undo => state.undo(),
             Redo => state.redo(),
@@ -632,6 +641,9 @@ impl KeyActions for BlockEditor {
             CutBlock => "Cut the block into the block buffer",
             CopyBlock => "Copy the block into the block buffer",
             PasteBlock => "Replace the block with the block buffer",
+            CutRange => "Cut the range into the range buffer",
+            CopyRange => "Copy the range into the range buffer",
+            PasteRange => "Paste the range buffer at the cursor",
             VolumeSlide => "Slide the volume between the volume commands around the cursor",
             Undo => "Undo the last change to the blocks",
             HoldChord => "Enter holds on every track of the last chord",
@@ -1809,6 +1821,33 @@ mod tests {
         state.cursor.edit_mode = false;
         assert!(!editor.handle_event(&mut state, &Event::text(' ')));
         assert!(!state.space_bar_deletes());
+    }
+
+    #[test]
+    fn ctrl_c_x_and_v_do_the_range_commands() {
+        let (mut editor, mut state) = (BlockEditor::new(), state());
+        state.enter_note(0, 0, OctamedicNote { value: 13 });
+        state.update();
+        let note = |state: &AppState, track: usize| {
+            state.active_pattern().unwrap().lines[0].tracks[track]
+                .note
+                .value
+        };
+        press(&mut editor, &mut state, KeyCode::C, KeyMods::CTRL);
+        assert_eq!(
+            state.notification.as_deref(),
+            Some("Please select range first.")
+        );
+        state.select_block_range();
+        press(&mut editor, &mut state, KeyCode::C, KeyMods::CTRL);
+        assert_eq!(state.notification.as_deref(), Some("Copy"));
+        state.cursor.track = 1;
+        press(&mut editor, &mut state, KeyCode::V, KeyMods::CTRL);
+        assert_eq!(state.notification.as_deref(), Some("Paste"));
+        assert_eq!(note(&state, 1), 13);
+        press(&mut editor, &mut state, KeyCode::X, KeyMods::CTRL);
+        assert_eq!(state.notification.as_deref(), Some("Cut"));
+        assert_eq!(note(&state, 0), 0);
     }
 
     #[test]
