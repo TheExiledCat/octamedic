@@ -1475,7 +1475,8 @@ impl AppState {
             .copied()
         else {
             if self.is_playing_song() {
-                self.queued_sequence_index = None;
+                self.queued_at_block = self.engine.status().blocks_played();
+                self.queued_sequence_index = Some(self.active_sequence_index);
                 self.engine.queue_sequence_index(None);
             }
             return self.active_pattern;
@@ -1504,7 +1505,10 @@ impl AppState {
     // after it
     fn follow_sequence(&mut self, playing: usize, blocks_played: usize) {
         match self.queued_sequence_index {
-            Some(queued) if blocks_played == self.queued_at_block => {
+            Some(queued)
+                if queued >= self.song().sequence().len()
+                    || blocks_played == self.queued_at_block =>
+            {
                 self.keep_sequence_index_inside(queued)
             }
             _ => {
@@ -2665,6 +2669,18 @@ mod tests {
             [PatternId(0), PatternId(0), PatternId(1)]
         );
         assert_eq!(state.active_sequence_index, 2);
+    }
+
+    #[test]
+    fn the_empty_slot_stays_selected_while_playing() {
+        let mut state = state();
+        state.play_song(0, 0);
+        state.engine.status().set_play_mode(PlayMode::SongLoop);
+        state.next_sequence();
+        assert!(state.on_empty_sequence_slot());
+        state.engine.status().count_block();
+        state.follow_sequence(0, state.engine.status().blocks_played());
+        assert!(state.on_empty_sequence_slot());
     }
 
     #[test]
