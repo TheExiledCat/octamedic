@@ -10,7 +10,7 @@ the original never had. A ticked box is finished.
 - [x] Save songs as MMD1 with instruments, loadable by the real OctaMED
 - [x] Clear song, clear all, and a check for unsaved changes on quit
 - [ ] Save as MMD0, and MMD1 without instruments
-- [ ] Load ProTracker and SoundTracker modules
+- [ ] Load and Save ProTracker and SoundTracker modules
 - [ ] The song list screen (SLIST)
 
 ### Playback
@@ -20,7 +20,7 @@ the original never had. A ticked box is finished.
 - [x] Hold and decay, with -|- symbols
 - [x] The low pass filter
 - [x] Previews that don't disturb the song's tracks
-- [ ] Sample commands besides volume
+- [ ] All Sample and Midi Commands
 - [ ] Synth commands
 - [ ] Playing synth and hybrid sounds (they're loaded and kept already)
 - [ ] Machine memory as a setting, so the memory readout matches your Amiga
@@ -39,8 +39,8 @@ the original never had. A ticked box is finished.
       Amiga key here, so R.ALT needs another key first
 - [ ] The rest of the RANGE panel: spread, slide 1 and 2, and note echo
 - [ ] Slide creation (Amiga+T and Amiga+Shift+T)
-- [ ] The notation editor
-- [ ] Free memory (Ctrl+F) and the instrument repeat gadget (Amiga+R)
+- [ ] The notation editor (low prio)
+- [ ] Rest of the SMPED page: (FILT, BOOST, NOISE, ECHO etc.)
 
 ### Instruments
 - [x] Load WAV, MP3, FLAC, IFF and raw samples
@@ -96,5 +96,6 @@ the original never had. A ticked box is finished.
 - [ ] Moving entries in the sequence
 - [ ] Configurable line highlights
 - [ ] Typing instruments above 0V directly
+- [ ] Any miscellanous remaining keybinds
 - [ ] Rendering to MP3
 - [ ] More settings
