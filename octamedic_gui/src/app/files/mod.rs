@@ -12,12 +12,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use mmd::mmd::{conversion::FromModule, error::MmdError, parser::OctamedMMDParser};
+use mmd::mmd::{
+    conversion::FromModule, error::MmdError, module::OctamedMMDType, parser::OctamedMMDParser,
+};
 use octamedic_config::{
     FOLDER_ROOT_NAME, config_file, get_config_directory_root, missing_folder_error,
 };
 use octamedic_core::data::project::OctamedicProject;
 pub use shortcuts::{Shortcut, get_shortcuts};
+
+use crate::app::state::ModFormat;
 
 const SHORTCUTS_FILE_NAME: &str = "shortcuts.toml";
 
@@ -83,13 +87,18 @@ impl Display for ModuleLoadError {
     }
 }
 
-// a file can hold several modules, only the first is used
-pub fn load_module(path: &Path) -> Result<OctamedicProject, ModuleLoadError> {
+// a file can hold several modules, only the first is used. With it comes the format to save it
+// back in
+pub fn load_module(path: &Path) -> Result<(OctamedicProject, ModFormat), ModuleLoadError> {
     let modules = OctamedMMDParser::new()
         .parse_file(path)
         .map_err(ModuleLoadError::Unreadable)?;
     let module = modules.first().ok_or(ModuleLoadError::NoModule)?;
-    return Ok(OctamedicProject::from_module(module));
+    let format = match module.get_type() {
+        Some(OctamedMMDType::MMD0) => ModFormat::Mod0,
+        _ => ModFormat::Mod1WithInstruments,
+    };
+    return Ok((OctamedicProject::from_module(module), format));
 }
 
 #[cfg(test)]

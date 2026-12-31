@@ -27,6 +27,7 @@ use crate::{
 };
 
 // from the panel's top left
+const MOD_NOT_READY: &str = "MOD saving isn't ready yet";
 const SAVE_FORMAT: Rect = Rect::new(0, 0, 90, 45);
 const SAVE_FORMAT_LABEL: [i32; 2] = [6, 2];
 const FORMATS: Rect = Rect::new(2, 8, 86, 36);
@@ -332,21 +333,43 @@ fn save_song_in_picked_format(state: &mut AppState, file_name_hint: &str) {
         }
         // MOD1(NO INST) and MOD0 (OLD) still need a post-processing step on the full MMD1
         // to_module() produces: stripping samples, or downgrading the block table to MMD0
-        SaveFormat::Mod => state.notify("MOD saving isn't ready yet"),
+        SaveFormat::Mod => state.notify(MOD_NOT_READY),
         SaveFormat::Mp3 => state.notify("MP3 saving isn't ready yet"),
         SaveFormat::StModule => state.notify("ST-MODULE saving isn't ready yet"),
     }
 }
 
-fn save_mod1_with_instruments(state: &mut AppState, file_name_hint: &str) {
+/// Ctrl+S: the song saved over the file it was last loaded from or saved to, in its format.
+pub fn hot_save(state: &mut AppState) {
+    let Some((path, format)) = state.last_song.clone() else {
+        state.notify("Save the song with SAVE SONG first");
+        return;
+    };
+    if format != ModFormat::Mod1WithInstruments {
+        state.notify(MOD_NOT_READY);
+        return;
+    }
+    if let Some(bytes) = mod1_bytes(state) {
+        write_song(state, path, format, &bytes);
+    }
+}
+
+fn mod1_bytes(state: &mut AppState) -> Option<Vec<u8>> {
     let module = state.project_mut().to_module();
-    let bytes = match OctamedMMDWriter::new().write_module(&module) {
-        Ok(bytes) => bytes,
+    return match OctamedMMDWriter::new().write_module(&module) {
+        Ok(bytes) => Some(bytes),
         Err(error) => {
             state.notify(error.to_string());
-            return;
+            None
         }
     };
+}
+
+fn save_mod1_with_instruments(state: &mut AppState, file_name_hint: &str) {
+    let Some(bytes) = mod1_bytes(state) else {
+        return;
+    };
+    let format = ModFormat::Mod1WithInstruments;
     let file_name = file_name_with_extension(file_name_hint, "mmd1");
     let path = state.browser.path().join(&file_name);
     if path.is_dir() {
@@ -354,12 +377,12 @@ fn save_mod1_with_instruments(state: &mut AppState, file_name_hint: &str) {
         return;
     }
     if !path.exists() {
-        write_song(state, path, &bytes);
+        write_song(state, path, format, &bytes);
         return;
     }
     let question = format!("{file_name} exists, replace it?");
     state.open_prompt(Prompt::yes_no(question, move |state| {
-        write_song(state, path, &bytes)
+        write_song(state, path, format, &bytes)
     }));
 }
 
@@ -418,17 +441,19 @@ fn file_name_with_extension(name: &str, extension: &str) -> String {
 }
 
 // only the module is the song saved, a WAV render or an instrument goes through write_file
-fn write_song(state: &mut AppState, path: PathBuf, bytes: &[u8]) {
-    if write_file(state, path, bytes) {
+fn write_song(state: &mut AppState, path: PathBuf, format: ModFormat, bytes: &[u8]) {
+    if write_file(state, path.clone(), bytes) {
         state.mark_saved();
+        state.last_song = Some((path, format));
     }
 }
 
 fn load_song(state: &mut AppState, path: &std::path::Path) {
     match load_module(path) {
-        Ok(project) => {
+        Ok((project, format)) => {
             let text = project.annotation.lines().next().unwrap_or("").to_owned();
             state.load_project(project);
+            state.last_song = Some((path.to_path_buf(), format));
             if !text.is_empty() {
                 state.notify(text);
             }
@@ -489,9 +514,49 @@ mod tests {
         state.set_song_name("changed");
         write_file(&mut state, temp.join("sample.raw"), &[0]);
         assert!(!state.is_saved());
-        write_song(&mut state, temp.join("song.mmd1"), &[0]);
+        write_song(
+            &mut state,
+            temp.join("song.mmd1"),
+            ModFormat::Mod1WithInstruments,
+            &[0],
+        );
         assert!(state.is_saved());
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn hot_save_saves_over_the_last_song_file() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        hot_save(&mut state);
+        assert_eq!(
+            state.notification.as_deref(),
+            Some("Save the song with SAVE SONG first")
+        );
+        let temp = std::env::temp_dir().join(format!("octamedic-hot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+        state.browser.open(&temp).unwrap();
+        let path = temp.join("tune.mmd1");
+        save_mod1_with_instruments(&mut state, "tune");
+        assert_eq!(
+            state.last_song,
+            Some((path.clone(), ModFormat::Mod1WithInstruments))
+        );
+        state.set_song_name("changed");
+        hot_save(&mut state);
+        assert!(state.is_saved());
+        state.clear_all();
+        assert_eq!(state.last_song, None);
+        load_song(&mut state, &path);
+        let _ = std::fs::remove_dir_all(&temp);
+        assert_eq!(state.song().name(), "changed");
+        assert_eq!(
+            state.last_song,
+            Some((path, ModFormat::Mod1WithInstruments))
+        );
+        state.last_song.as_mut().unwrap().1 = ModFormat::Mod0;
+        hot_save(&mut state);
+        assert_eq!(state.notification.as_deref(), Some(MOD_NOT_READY));
     }
 
     #[test]
