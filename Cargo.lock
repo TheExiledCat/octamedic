@@ -2580,6 +2580,7 @@ name = "octamedic_core"
 version = "0.2.2"
 dependencies = [
  "cpal",
+ "fastrand",
  "midir",
  "mmd",
  "octamedic_util",

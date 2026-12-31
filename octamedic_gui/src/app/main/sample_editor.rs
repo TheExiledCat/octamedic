@@ -111,6 +111,27 @@ const VOLUME_END_BOX: usize = 6;
 const VOLUME_DIGITS: usize = 3;
 const VOLUMES: RangeInclusive<u32> = 1..=999;
 const VOLUME_OUT_OF_RANGE: &str = "Volume has to be in range 1 - 999";
+// FILT and BOOST's averaging and distance
+const AVERAGING_BOX: usize = 7;
+const DISTANCE_BOX: usize = 8;
+const NOISE_LEVEL_BOX: usize = 9;
+const ECHO_RATE_BOX: usize = 10;
+const ECHO_DECAY_BOX: usize = 11;
+const ECHO_COUNT_BOX: usize = 12;
+// what AVERAGING_BOX and DISTANCE_BOX take, from the OctaMED 5 manual
+const FILTER_SETTINGS: RangeInclusive<u8> = 1..=128;
+const AVERAGING_DEFAULT: u8 = 16;
+const DISTANCE_DEFAULT: u8 = 1;
+// the manual's limits for NOISE's level
+const NOISE_LEVELS: RangeInclusive<u8> = 1..=127;
+const NOISE_LEVEL_DEFAULT: u8 = 20;
+// no further apart than the longest sample, and any more DECR would leave no echo at all
+const ECHO_RATES: RangeInclusive<u32> = 1..=MAX_SAMPLE_SIZE as u32;
+const ECHO_RATE_DEFAULT: u32 = 400;
+const ECHO_DECAYS: RangeInclusive<u8> = 0..=255;
+const ECHO_DECAY_DEFAULT: u8 = 0;
+const ECHO_COUNTS: RangeInclusive<u8> = 1..=255;
+const ECHO_COUNT_DEFAULT: u8 = 2;
 const RANGE_DIGITS: usize = 8;
 // the most BUFFSIZE takes, from the manual
 const MAX_SAMPLE_SIZE: usize = 131072;
@@ -154,6 +175,10 @@ const SAMPLE_TO_CLIPBOARD: &str = "S>CBUFF";
 const CLIPBOARD_TO_SAMPLE: &str = "CBUFF>S";
 const CLEAR_CLIPBOARD: &str = "DEL CB";
 const REVERSE: &str = "REV";
+const FILTER: &str = "FILT";
+const BOOST: &str = "BOOST";
+const NOISE: &str = "NOISE";
+const ECHO: &str = "ECHO";
 // fades the range from VOLUME_START_BOX's percent to VOLUME_END_BOX's
 const CHANGE_VOLUME: &str = "CHG.VOL.";
 // the clipboard mixed in from the range's start, only as far as its end if there's a range
@@ -198,8 +223,8 @@ const BUTTONS: [(&str, Rect); 32] = [
     (CLEAR, on_row(3, 6, 64)),
     (DELETE, on_row(3, 70, 64)),
     (RANGE_ALL, on_row(3, 134, 64)),
-    ("FILT", on_row(3, 198, 30)),
-    ("BOOST", on_row(3, 228, 42)),
+    (FILTER, on_row(3, 198, 30)),
+    (BOOST, on_row(3, 228, 42)),
     (LOOP_ON, on_row(3, 342, 68)),
     (LOOP_START, on_row(3, 410, 16)),
     (LOOP_END, on_row(3, 426, 14)),
@@ -207,8 +232,8 @@ const BUTTONS: [(&str, Rect); 32] = [
     (CUT, on_row(4, 6, 64)),
     (COPY, on_row(4, 70, 64)),
     (PASTE, on_row(4, 134, 64)),
-    ("NOISE", on_row(4, 198, 54)),
-    ("ECHO", on_row(4, 288, 44)),
+    (NOISE, on_row(4, 198, 54)),
+    (ECHO, on_row(4, 288, 44)),
     (SAVE_TYPE, on_row(4, 522, 58)),
     (D_PIXELS, on_row(4, 580, 58)),
 ];
@@ -241,6 +266,10 @@ const HOOKED_UP: &[&str] = &[
     LOOP_START,
     LOOP_END,
     CHANGE_RATE,
+    FILTER,
+    BOOST,
+    NOISE,
+    ECHO,
 ];
 
 const LOOP_ARROWS: [Rect; 2] = [on_row(3, 440, 14), on_row(3, 454, 14)];
@@ -676,6 +705,12 @@ impl SampleEditor {
                     RANGE_END_BOX,
                     PITCH_BOX,
                     DEST_BOX,
+                    AVERAGING_BOX,
+                    DISTANCE_BOX,
+                    NOISE_LEVEL_BOX,
+                    ECHO_RATE_BOX,
+                    ECHO_DECAY_BOX,
+                    ECHO_COUNT_BOX,
                 ];
                 textbox.set_enabled(volume || hooked_up.contains(&index));
                 return (textbox, rect);
@@ -1070,21 +1105,21 @@ impl SampleEditor {
     fn edit_range(&mut self, state: &mut AppState) {
         let range = self.range();
         let data = active_sample(state).map_or(&[][..], |sample| &sample.data[..]);
-        let ranged = data.get(range.clone()).unwrap_or(&[]).to_vec();
+        let range_data = data.get(range.clone()).unwrap_or(&[]).to_vec();
         let whole = data.to_vec();
         let length = whole.len();
-        if self.clicked(CLEAR) && !ranged.is_empty() {
+        if self.clicked(CLEAR) && !range_data.is_empty() {
             edit_sample(state, |sample| sample.cleared(range.clone()));
         }
-        if self.clicked(COPY) && !ranged.is_empty() {
-            state.clipboard.sample = ranged.clone();
+        if self.clicked(COPY) && !range_data.is_empty() {
+            state.clipboard.sample = range_data.clone();
         }
-        let cut = self.clicked(CUT) && !ranged.is_empty();
+        let cut = self.clicked(CUT) && !range_data.is_empty();
         if cut {
-            state.clipboard.sample = ranged.clone();
+            state.clipboard.sample = range_data.clone();
         }
         let delete = self.clicked(DELETE);
-        if (delete || cut) && !ranged.is_empty() {
+        if (delete || cut) && !range_data.is_empty() {
             edit_sample(state, |sample| sample.without(range.clone()));
             self.view.resized(sample_length(state));
             self.set_range(range.start..range.start);
@@ -1103,7 +1138,7 @@ impl SampleEditor {
             state.clipboard.sample.clear();
         }
 
-        if self.clicked(REVERSE) && !ranged.is_empty() {
+        if self.clicked(REVERSE) && !range_data.is_empty() {
             edit_sample(state, |sample| sample.reversed(range.clone()));
         }
         // without a range it's just the selected sample, at the start percentage
@@ -1137,6 +1172,45 @@ impl SampleEditor {
             edit_sample(state, |_| sample_of(clip));
             self.set_range(0..0);
         }
+        let averaging = self.box_setting(AVERAGING_BOX, FILTER_SETTINGS, AVERAGING_DEFAULT);
+        let distance = self.box_setting(DISTANCE_BOX, FILTER_SETTINGS, DISTANCE_DEFAULT);
+        let level = self.box_setting(NOISE_LEVEL_BOX, NOISE_LEVELS, NOISE_LEVEL_DEFAULT);
+        let rate = self.box_setting(ECHO_RATE_BOX, ECHO_RATES, ECHO_RATE_DEFAULT);
+        let decay = self.box_setting(ECHO_DECAY_BOX, ECHO_DECAYS, ECHO_DECAY_DEFAULT);
+        let count = self.box_setting(ECHO_COUNT_BOX, ECHO_COUNTS, ECHO_COUNT_DEFAULT);
+        if self.clicked(FILTER) && !range.is_empty() {
+            edit_sample(state, |sample| {
+                sample.filter_boosted(range.clone(), averaging, distance, false)
+            });
+        }
+        if self.clicked(BOOST) {
+            edit_sample(state, |sample| {
+                sample.filter_boosted(range.clone(), averaging, distance, true)
+            });
+        }
+        if self.clicked(NOISE) && !range.is_empty() {
+            edit_sample(state, |sample| sample.with_noise(range.clone(), level))
+        }
+        if self.clicked(ECHO) {
+            edit_sample(state, |sample| {
+                sample.with_echo(range.clone(), rate, decay, count)
+            });
+        }
+    }
+
+    // held inside `limits`, which the box shows once it's done being typed in
+    fn box_setting<T>(&mut self, index: usize, limits: RangeInclusive<T>, default: T) -> T
+    where
+        T: Copy + Into<u32> + TryFrom<u32>,
+    {
+        let (min, max) = limits.into_inner();
+        let textbox = &mut self.boxes[index].0;
+        let typed = textbox.text().parse::<u32>().ok();
+        let value = typed.map_or(default.into(), |typed| typed.clamp(min.into(), max.into()));
+        if !textbox.is_focused() {
+            textbox.set_text(value.to_string());
+        }
+        return T::try_from(value).unwrap_or(default);
     }
 
     fn drag_range(&mut self) {

@@ -265,6 +265,34 @@ impl OctamedicSample {
         };
     }
 
+    /// OctaMED's BOOST if `boost`, its FILT otherwise, see docs/SAMPLE_EFFECTS.md.
+    pub fn filter_boosted(
+        &self,
+        range: Range<usize>,
+        averaging: u8,
+        distance: u8,
+        boost: bool,
+    ) -> Self {
+        let averaging = averaging as i32;
+        let distance = distance as usize;
+        let mut data = self.data.clone();
+        // BOOST starts one in whatever the distance, though never before the sample's start
+        let first = match boost {
+            true => (range.start + 1).max(distance),
+            false => range.start + distance,
+        };
+        for frame in first..range.end.min(data.len()).saturating_sub(distance) {
+            let sample = data[frame] as i32;
+            let neighbours = data[frame - distance] as i32 + data[frame + distance] as i32;
+            let value = match boost {
+                true => ((32 + 2 * averaging) * sample - averaging * neighbours) / 32,
+                false => (32 * sample + averaging * neighbours) / (32 + 2 * averaging),
+            };
+            data[frame] = value.clamp(i8::MIN as i32, i8::MAX as i32) as i8;
+        }
+        return Self { data, ..*self };
+    }
+
     fn averaged(&self, range: Range<usize>) -> i8 {
         let range = range.start..range.end.max(range.start + 1).min(self.data.len());
         let sum: i32 = self.data[range.clone()]
@@ -312,6 +340,44 @@ impl OctamedicSample {
         data[index] = value;
         return Self { data, ..*self };
     }
+    /// OctaMED's NOISE, see docs/SAMPLE_EFFECTS.md. The range's last sample is left alone.
+    pub fn with_noise(&self, range: Range<usize>, level: u8) -> Self {
+        let range = range.start..range.end.min(self.data.len()).saturating_sub(1);
+        let mut data = self.data.clone();
+        for frame in range {
+            let seed = fastrand::i16(..) as i32;
+            let value = data[frame] as i32 + (seed * level as i32) / (i16::MAX as i32 + 1);
+            data[frame] = value.clamp(i8::MIN as i32, i8::MAX as i32) as i8;
+        }
+        return Self { data, ..*self };
+    }
+
+    /// OctaMED's ECHO, see docs/SAMPLE_EFFECTS.md.
+    pub fn with_echo(&self, range: Range<usize>, rate: u32, decay: u8, count: u8) -> Self {
+        const UNITY_GAIN: i32 = 1 << 14;
+        let end = range.end.min(self.data.len());
+        let mut data = self.data.clone();
+        let mut prev = data.get(range.start..end).unwrap_or(&[]).to_vec();
+        let step = match decay {
+            0 => UNITY_GAIN / (count as i32 + 1),
+            _ => decay as i32 * 64,
+        };
+        for k in 1..=count as i32 {
+            let gain = UNITY_GAIN - k * step;
+            let start = range.start + k as usize * rate as usize;
+            if gain <= 0 || start >= end.saturating_sub(1) {
+                break;
+            }
+            for (frame, prev) in (start..end).zip(&mut prev) {
+                let value = data[frame] as i32 + ((*prev as i32 * gain) >> 14);
+                let value = value.clamp(i8::MIN as i32, i8::MAX as i32) as i8;
+                *prev = value;
+                data[frame] = value;
+            }
+        }
+        return Self { data, ..*self };
+    }
+
     /// Everything ends up 8-bit mono: 16-bit keeps the high byte, stereo gets mixed down.
     pub fn from_octamed(
         bytes: &[i8],
@@ -489,6 +555,88 @@ mod tests {
         };
         assert_eq!(negative.with_volume_changed(0..1, 50, 0).data, [-50]);
         assert_eq!(negative.with_volume_changed(0..1, 300, 0).data, [-128]);
+    }
+
+    fn unlooped(data: &[i8]) -> OctamedicSample {
+        return OctamedicSample {
+            data: data.to_vec(),
+            repeat: None,
+            octaves: SampleOctaves::One,
+        };
+    }
+
+    #[test]
+    fn filtering_pulls_towards_the_neighbours_and_boosting_pushes_away() {
+        let sample = unlooped(&[20, 60, 20]);
+        assert_eq!(sample.filter_boosted(0..3, 16, 1, false).data, [20, 40, 20]);
+        assert_eq!(sample.filter_boosted(0..3, 16, 1, true).data, [20, 100, 20]);
+    }
+
+    #[test]
+    fn filtering_and_boosting_use_the_already_changed_left_neighbour() {
+        let filtered = unlooped(&[0, 64, 0, 0]).filter_boosted(0..4, 16, 1, false);
+        assert_eq!(filtered.data, [0, 32, 8, 0]);
+        let boosted = unlooped(&[0, 32, 0, 0]).filter_boosted(0..4, 16, 1, true);
+        assert_eq!(boosted.data, [0, 64, -32, 0]);
+    }
+
+    #[test]
+    fn boosting_clips() {
+        let high = unlooped(&[-100, 100, -100]).filter_boosted(0..3, 16, 1, true);
+        assert_eq!(high.data, [-100, 127, -100]);
+        let low = unlooped(&[100, -100, 100]).filter_boosted(0..3, 16, 1, true);
+        assert_eq!(low.data, [100, -128, 100]);
+    }
+
+    #[test]
+    fn boosting_starts_one_in_and_filtering_a_distance_in() {
+        let sample = unlooped(&[0, 0, 0, 64, 0, 0, 0, 0]);
+        let filtered = sample.filter_boosted(2..8, 16, 2, false);
+        assert_eq!(filtered.data, [0, 0, 0, 64, 0, 16, 0, 0]);
+        let boosted = sample.filter_boosted(2..8, 16, 2, true);
+        assert_eq!(boosted.data, [0, 0, 0, 127, 0, -63, 0, 0]);
+    }
+
+    #[test]
+    fn filtering_and_boosting_stay_inside_the_sample() {
+        for boost in [false, true] {
+            assert_eq!(ramp().filter_boosted(0..10, 16, 200, boost), ramp());
+            assert_eq!(ramp().filter_boosted(0..0, 16, 1, boost), ramp());
+            ramp().filter_boosted(0..20, 16, 3, boost);
+        }
+    }
+
+    #[test]
+    fn noise_stays_within_the_level_and_leaves_the_last_sample() {
+        fastrand::seed(1);
+        let noisy = unlooped(&[0; 64]).with_noise(8..56, 20);
+        assert!(noisy.data[8..55].iter().all(|x| (-20..20).contains(x)));
+        assert!(noisy.data[8..55].windows(2).any(|pair| pair[0] != pair[1]));
+        assert_eq!(noisy.data[..8], [0; 8]);
+        assert_eq!(noisy.data[55..], [0; 9]);
+    }
+
+    #[test]
+    fn echoes_fade_and_are_louder_past_the_first_rate() {
+        let mut click = [0; 24];
+        click[0] = 60;
+        let echoed = unlooped(&click).with_echo(0..24, 4, 0, 2);
+        assert_eq!(
+            [echoed.data[4], echoed.data[8], echoed.data[12]],
+            [40, 13, 0]
+        );
+        click.rotate_right(4);
+        let echoed = unlooped(&click).with_echo(0..24, 4, 0, 2);
+        assert_eq!(
+            [echoed.data[8], echoed.data[12], echoed.data[16]],
+            [60, 13, 0]
+        );
+    }
+
+    #[test]
+    fn noise_and_echo_take_an_empty_range() {
+        assert_eq!(ramp().with_noise(0..0, 20), ramp());
+        assert_eq!(ramp().with_echo(0..0, 4, 0, 2), ramp());
     }
 
     #[test]

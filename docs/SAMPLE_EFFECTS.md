@@ -11,8 +11,9 @@ been checked against its output on test samples.
   sample never gets longer.
 - Samples are signed 8-bit, -128 to 127.
 - Divisions are whole numbers, rounded toward zero (Echo rounds down).
-- In the formulas, `x[i]` is the sample at position `i`, and `start` and `end`
-  are the first and last positions of the range, both inside it.
+- In the formulas, `x[i]` is the sample at position `i`.
+- Ranges are written as in the sample editor's code and Rust: `start..end`
+  includes `start` but not `end`, so the last position in it is `end - 1`.
 
 ## Filter
 
@@ -25,7 +26,7 @@ Smooths the sound by pulling each sample toward its two neighbours.
 
 The OctaMED 5 manual gives both a range of 1 to 128.
 
-For `i` from `start + d` to `end - d`:
+For `i` in `start + d..end - d`:
 
 ```
 x[i] = (32 * x[i] + a * (x[i - d] + x[i + d])) / (32 + 2 * a)
@@ -38,7 +39,7 @@ The work goes from left to right, so `x[i - d]` has already been filtered.
 The opposite of Filter: pushes each sample away from its two neighbours, which
 makes the sound brighter. It has the same parameters.
 
-For `i` from `start + 1` to `end - d`:
+For `i` in `start + 1..end - d`:
 
 ```
 x[i] = ((32 + 2 * a) * x[i] - a * (x[i - d] + x[i + d])) / 32
@@ -73,7 +74,7 @@ Adds a random value to each sample.
 |---|---|---|
 | Level (`L`) | Largest amount added or removed. 1 to 127 according to the manual. | 20 |
 
-For `i` from `start` to `end - 1` (the last sample is left alone):
+For `i` in `start..end - 1` (the range's last sample is left alone):
 
 ```
 x[i] = x[i] + (seed * L) / 32768
@@ -119,9 +120,9 @@ volume of `g(1) * g(2) * ... * g(k)`.
 The program does this in `N` passes, keeping a copy of the previous pass:
 
 ```
-copy = x[start ..= end]
-for k in 1 ..= N, while g(k) > 0 and start + k * RATE < end:
-    for i from 0 while start + k * RATE + i <= end:
+copy = x[start..end]
+for k in 1..=N, while g(k) > 0 and start + k * RATE < end - 1:
+    for i from 0 while start + k * RATE + i < end:
         y = clip(x[start + k * RATE + i] + copy[i] * g(k))
         x[start + k * RATE + i] = y
         copy[i] = y
