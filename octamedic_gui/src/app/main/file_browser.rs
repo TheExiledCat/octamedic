@@ -48,7 +48,7 @@ const FOLDER_PREFIX: &str = "(dir) ";
 const EDIT_SHORTCUTS: &str = "EDIT SHORTCUTS";
 // in the strip above the file list, ending at its right edge
 const NEW_BUTTON: Rect = Rect::new(406, 1, 28, 10);
-const DELETE_FOLDER_BUTTON: Rect = Rect::new(332, 1, 38, 10);
+const DELETE_FOLDER_BUTTON: Rect = Rect::new(364, 1, 38, 10);
 
 // 6 lines in a button that has 8 inside its frame, every pixel two wide for the tall screen pixels
 static NEW_FOLDER_ICON: Picture = Picture {
