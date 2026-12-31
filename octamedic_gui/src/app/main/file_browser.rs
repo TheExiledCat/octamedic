@@ -304,7 +304,7 @@ fn open_new_folder_dialog(state: &mut AppState) {
         .cancel_button("Cancel");
     let name = dialog.add_field(TextField::new("Name").focused());
     let dialog = dialog.on_submit_checked(move |state, result| {
-        return state.browser.create_folder(result.get(name));
+        return state.browser.create_folder(result.get(name).as_str());
     });
     state.open_dialog(dialog);
 }
