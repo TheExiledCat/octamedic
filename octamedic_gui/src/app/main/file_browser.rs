@@ -48,7 +48,6 @@ const FOLDER_PREFIX: &str = "(dir) ";
 const EDIT_SHORTCUTS: &str = "EDIT SHORTCUTS";
 // in the strip above the file list, ending at its right edge
 const NEW_BUTTON: Rect = Rect::new(406, 1, 28, 10);
-const DELETE_FILE_BUTTON: Rect = Rect::new(374, 1, 28, 10);
 const DELETE_FOLDER_BUTTON: Rect = Rect::new(332, 1, 38, 10);
 
 // 6 lines in a button that has 8 inside its frame, every pixel two wide for the tall screen pixels
@@ -61,18 +60,6 @@ static NEW_FOLDER_ICON: Picture = Picture {
         "############",
         "....####....",
         "....####....",
-    ],
-};
-
-static DELETE_FILE_ICON: Picture = Picture {
-    at: [5, 2],
-    rows: &[
-        "......######......",
-        "##################",
-        "..##..##..##..##..",
-        "..##..##..##..##..",
-        "..##..##..##..##..",
-        "..##############..",
     ],
 };
 
@@ -103,7 +90,6 @@ pub struct FileBrowser {
     // not hooked up to anything yet
     add_shortcut: Button,
     new_folder: Button,
-    delete_file: Button,
     delete_folder: Button,
 }
 
@@ -117,8 +103,6 @@ impl FileBrowser {
             add_shortcut: Button::new(EDIT_SHORTCUTS).font(fonts::LABEL),
             new_folder: Button::new(picture(&NEW_FOLDER_ICON))
                 .on_click(|state, _| open_new_folder_dialog(state)),
-            delete_file: Button::new(picture(&DELETE_FILE_ICON))
-                .on_click(|state, _| open_delete_file_dialog(state)),
             delete_folder: Button::new(picture(&DELETE_FOLDER_ICON))
                 .on_click(|state, _| open_delete_folder_dialog(state)),
         };
@@ -167,7 +151,6 @@ impl Gadget<AppState, Event> for FileBrowser {
     fn handle_event(&mut self, state: &mut AppState, event: &Event) -> bool {
         if self.add_shortcut.handle_event(state, event)
             || self.new_folder.handle_event(state, event)
-            || self.delete_file.handle_event(state, event)
             || self.delete_folder.handle_event(state, event)
         {
             return true;
@@ -227,7 +210,6 @@ impl Gadget<AppState, Event> for FileBrowser {
         self.add_shortcut.render(state, button, painter);
         let buttons = [
             (&mut self.new_folder, NEW_BUTTON),
-            (&mut self.delete_file, DELETE_FILE_BUTTON),
             (&mut self.delete_folder, DELETE_FOLDER_BUTTON),
         ];
         for (button, rect) in buttons {
@@ -318,20 +300,6 @@ fn fit_line(name: &str) -> String {
     }
     let kept: String = name.chars().take(MAX_NAME_CHARS - 3).collect();
     return kept + "...";
-}
-
-fn open_delete_file_dialog(state: &mut AppState) {
-    let Some(name) = state.browser.selected_file().map(str::to_owned) else {
-        state.notify("Select a file to delete first");
-        return;
-    };
-    let text = format!("Delete the file\n{}?", fit_line(&name));
-    let dialog = Dialog::confirm("Delete file", &text).on_submit(move |state, _| {
-        if let Err(error) = state.browser.delete_file(&name) {
-            state.notify(error);
-        }
-    });
-    state.open_dialog(dialog);
 }
 
 fn open_delete_folder_dialog(state: &mut AppState) {
@@ -685,7 +653,6 @@ mod tests {
     fn the_buttons_are_in_a_row_with_room_for_their_pictures() {
         let buttons = [
             (DELETE_FOLDER_BUTTON, &DELETE_FOLDER_ICON),
-            (DELETE_FILE_BUTTON, &DELETE_FILE_ICON),
             (NEW_BUTTON, &NEW_FOLDER_ICON),
         ];
         for pair in buttons.windows(2) {
@@ -857,36 +824,6 @@ mod tests {
         let exact = "y".repeat(MAX_NAME_CHARS);
         assert_eq!(fit_line(&exact), exact);
         assert!((MAX_NAME_CHARS as i32 + 1) * CHAR_WIDTH + 2 * 8 <= 320);
-    }
-
-    #[test]
-    fn the_delete_file_button_asks_first_and_deletes_the_selected_file() {
-        use crate::framework::keys::KeyCode;
-        let mut state = state();
-        let temp = temp_folder_with("delete-file-button", 0);
-        fs::write(temp.join("keep"), []).unwrap();
-        fs::write(temp.join("gone"), []).unwrap();
-        state.browser.open(&temp).unwrap();
-        let mut browser = FileBrowser::new();
-        click_button(&mut browser, &mut state, DELETE_FILE_BUTTON);
-        assert!(state.take_pending_dialogs().is_empty());
-        assert_eq!(
-            state.notification.as_deref(),
-            Some("Select a file to delete first")
-        );
-        state.browser.select_file(Some("gone".to_owned()));
-        click_button(&mut browser, &mut state, DELETE_FILE_BUTTON);
-        let mut dialog = state.take_pending_dialogs().remove(0);
-        assert!(temp.join("gone").exists());
-        press(&mut dialog, &mut state, KeyCode::Escape);
-        assert!(temp.join("gone").exists());
-        click_button(&mut browser, &mut state, DELETE_FILE_BUTTON);
-        let mut dialog = state.take_pending_dialogs().remove(0);
-        press(&mut dialog, &mut state, KeyCode::Return);
-        let (gone, kept) = (temp.join("gone").exists(), temp.join("keep").exists());
-        let _ = fs::remove_dir_all(&temp);
-        assert!(!gone && kept);
-        assert_eq!(state.browser.files().len(), 1);
     }
 
     #[test]
