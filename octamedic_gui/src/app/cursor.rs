@@ -126,10 +126,10 @@ mod tests {
     }
 
     #[test]
-    fn tracks_keep_column() {
+    fn tracks_go_to_the_note_column() {
         let mut cursor = at(0, 3, 2);
         cursor.move_tracks(1, 4);
-        assert_eq!(cursor, at(0, 0, 2));
+        assert_eq!(cursor, at(0, 0, 0));
     }
 
     #[test]

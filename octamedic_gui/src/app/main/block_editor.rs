@@ -1878,7 +1878,7 @@ mod tests {
         press(&mut editor, &mut state, KeyCode::Left, KeyMods::NONE);
         assert_eq!((state.cursor.track, state.cursor.column), (3, 5));
         press(&mut editor, &mut state, KeyCode::Right, KeyMods::ALT);
-        assert_eq!((state.cursor.track, state.cursor.column), (0, 5));
+        assert_eq!((state.cursor.track, state.cursor.column), (0, 0));
     }
 
     #[test]
