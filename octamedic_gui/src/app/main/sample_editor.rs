@@ -601,7 +601,6 @@ pub struct SampleEditor {
     range_end: usize,
     // while dragging out the range, the sample that stays put
     range_anchor: Option<usize>,
-    // Enter was pressed in BUFFSIZE, rather than it being left some other way
     mouse: WaveformMouse,
     selected_loop_end: LoopEnd,
     // PITCH, the period the sample sounds right at, and DEST, the one CHANGE RATE moves it to
@@ -679,11 +678,6 @@ impl SampleEditor {
                     DEST_BOX,
                 ];
                 textbox.set_enabled(volume || hooked_up.contains(&index));
-                if index == BUFFSIZE_BOX {
-                    textbox = textbox.on_commit(|state: &mut AppState, typed| {
-                        ask_sample_size(state, typed, sample_length(state));
-                    });
-                }
                 return (textbox, rect);
             })
             .collect();
@@ -1266,6 +1260,19 @@ impl Gadget<AppState, Event> for SampleEditor {
     }
 
     fn handle_event(&mut self, state: &mut AppState, event: &Event) -> bool {
+        // only Enter resizes, not clicking away, which would ask about a size given up on
+        let buffer_size = &self.boxes[BUFFSIZE_BOX].0;
+        if buffer_size.is_focused()
+            && matches!(
+                event,
+                Event::Key {
+                    key: KeyCode::Return | KeyCode::NumpadEnter,
+                    ..
+                }
+            )
+        {
+            ask_sample_size(state, buffer_size.text(), sample_length(state));
+        }
         if self.pick_note(state, event) {
             return true;
         }
@@ -1714,6 +1721,16 @@ mod tests {
             mods: crate::framework::keys::KeyMods::NONE,
             repeat: false,
         };
+        let away = WAVEFORM.within(AREA);
+        let pos = Point::new(away.x + 10, away.y + 10);
+        let button = crate::framework::event::MouseButton::Left;
+        editor.boxes[BUFFSIZE_BOX].0.set_focused(true);
+        editor.boxes[BUFFSIZE_BOX].0.set_text("1500");
+        editor.handle_event(&mut state, &Event::MouseDown { pos, button });
+        editor.handle_event(&mut state, &Event::MouseUp { pos, button });
+        editor.update(&mut state);
+        // clicking away gives up on it
+        assert!(state.prompt.is_none());
         let mut enter_size = |state: &mut AppState, size: &str, finish: KeyCode| {
             let rect = editor.boxes[BUFFSIZE_BOX].1.within(AREA);
             let pos = Point::new(rect.x + 2, rect.y + 2);
