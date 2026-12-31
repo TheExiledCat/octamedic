@@ -31,3 +31,11 @@ pub fn textbox() -> Textbox {
         .pens(Pen::BACKGROUND, Pen::SHINE, pens::PINK, pens::PINK)
         .mix_pens();
 }
+
+/// Keeps clicking while held, its `update` has to run before `clicked`.
+pub fn repeating(button: Button) -> Button {
+    return button.repeat(
+        button::DEFAULT_REPEAT_DELAY,
+        button::DEFAULT_REPEAT_INTERVAL,
+    );
+}

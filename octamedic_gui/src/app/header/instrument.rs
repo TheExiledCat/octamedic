@@ -3,13 +3,13 @@ use std::sync::Arc;
 use mmd::mmd::module::INSTRUMENT_NAME_LENGTH;
 use octamedic_core::data::instrument::{
     InstrumentId, InstrumentKind, MAX_FINETUNE, MAX_HOLD_DECAY, MAX_INSTRUMENT_VOLUME,
-    MIN_FINETUNE, OctamedicInstrument, OctamedicSample,
+    MIN_FINETUNE, OctamedicInstrument, OctamedicSample, word_loop,
 };
 use octamedic_util::base32;
 use rustuition::{
     gadget::Gadget,
     gadgets::{
-        button::{ContentArea, DEFAULT_REPEAT_DELAY, DEFAULT_REPEAT_INTERVAL, IncDec, Triangle},
+        button::{ContentArea, IncDec, Triangle},
         slider::SliderDirection,
     },
     painter::{Align, Painter, Pen},
@@ -25,7 +25,7 @@ use crate::{
     framework::{
         event::Event,
         widgets::{
-            self, Button, SteppedSlider, Textbox,
+            self, Button, SteppedSlider, Textbox, repeating,
             symbols::{draw_rows, picture},
         },
     },
@@ -121,6 +121,8 @@ pub struct Instrument {
     hold_decay: [Textbox; 2],
     // the loop's start and length
     repeats: [Textbox; 2],
+    // which of them was being typed in last update
+    repeat_focused: [bool; 2],
     types: [Button; 3],
     volume: Button,
     volume_slider: SteppedSlider,
@@ -156,7 +158,8 @@ impl Instrument {
                 Stepper::new(MIN_FINETUNE as i32, MAX_FINETUNE as i32),
             ],
             hold_decay: std::array::from_fn(hold_decay_box),
-            repeats: std::array::from_fn(|_| widgets::textbox()),
+            repeats: std::array::from_fn(|_| repeat_box()),
+            repeat_focused: [false; 2],
             types: TYPES.map(|(label, _)| label_button(label)),
             volume: Button::new("00/00").font(fonts::INTERFACE),
             volume_slider: SteppedSlider::new(
@@ -180,9 +183,13 @@ impl Instrument {
 
     fn unfocus_boxes(&mut self) {
         let steppers = self.stepped.iter_mut().map(|stepper| &mut stepper.textbox);
-        for textbox in steppers.chain([&mut self.name]).chain(&mut self.hold_decay) {
-            textbox.set_focused(false);
-        }
+        let boxes = steppers
+            .chain([&mut self.name])
+            .chain(&mut self.hold_decay)
+            .chain(&mut self.repeats);
+        boxes.for_each(|textbox| textbox.set_focused(false));
+        // what's in them was meant for the last instrument
+        self.repeat_focused = [false; 2];
     }
 
     fn update_transport(&mut self, state: &mut AppState) {
@@ -217,8 +224,26 @@ impl Instrument {
         if let Some(wanted) = self.volume_slider.update(state, volume as u16) {
             state.edit_active_instrument(|instrument| instrument.volume = wanted as u8);
         }
-        let volume = active(state).map_or(0, |instrument| instrument.volume);
+        let volume = active_instrument(state).map_or(0, |instrument| instrument.volume);
         self.volume.set_text(format!("{volume:02}/{volume:02X}"));
+    }
+
+    // taken on leaving the box, typing 1000 would squeeze the loop to 1, 10, 100 on the way
+    fn update_repeats(&mut self, state: &mut AppState) {
+        for (index, textbox) in self.repeats.iter().enumerate() {
+            let focused = textbox.is_focused();
+            if self.repeat_focused[index] && !focused {
+                type_repeat(state, index, textbox.text());
+            }
+            self.repeat_focused[index] = focused;
+        }
+        let sample = active_instrument(state).and_then(OctamedicInstrument::sample);
+        let (start, end) = sample.and_then(|sample| sample.repeat).unwrap_or((0, 0));
+        for (textbox, value) in self.repeats.iter_mut().zip([start, end - start]) {
+            if !textbox.is_focused() {
+                textbox.set_text(value.to_string());
+            }
+        }
     }
 }
 
@@ -241,6 +266,41 @@ fn hold_decay_box(index: usize) -> Textbox {
                 _ => instrument.decay = value,
             });
         });
+}
+
+fn repeat_box() -> Textbox {
+    return widgets::textbox()
+        .padding(1)
+        .max_length(6)
+        .select_on_focus();
+}
+
+// R/B moves the loop, R/L its end, 0 turns it off; one MMD can't keep is ignored
+fn type_repeat(state: &mut AppState, index: usize, text: &str) {
+    let Ok(typed) = text.trim().parse::<usize>() else {
+        return;
+    };
+    let Some(sample) = active_instrument(state).and_then(OctamedicInstrument::sample) else {
+        return;
+    };
+    let (start, end) = sample.repeat.unwrap_or((0, 0));
+    let (start, length) = match index {
+        0 => (typed, end - start),
+        _ => (start, typed),
+    };
+    let repeat = match length {
+        0 => None,
+        _ => {
+            let Some(repeat) = word_loop(start, (start + length).min(sample.loop_limit())) else {
+                return;
+            };
+            Some(repeat)
+        }
+    };
+    if repeat != sample.repeat {
+        let looped = InstrumentKind::Sample(Arc::new(sample.with_loop(repeat)));
+        state.edit_active_instrument(|instrument| instrument.kind = looped);
+    }
 }
 
 // a number typed in its box or stepped with - and +, from `min` to `max`
@@ -301,7 +361,7 @@ fn length_text(sample: Option<&Arc<OctamedicSample>>) -> String {
     };
 }
 
-fn active(state: &AppState) -> Option<&OctamedicInstrument> {
+fn active_instrument(state: &AppState) -> Option<&OctamedicInstrument> {
     return state.song().instrument(state.active_instrument);
 }
 
@@ -327,35 +387,33 @@ impl Gadget<AppState, Event> for Instrument {
         let id = state.active_instrument;
         self.number.set_text(base32::format(id.0 as u32, 2, '0'));
         let [transpose, finetune] = &mut self.stepped;
-        let current = active(state).map_or(0, |instrument| instrument.transpose as i32);
+        let current = active_instrument(state).map_or(0, |instrument| instrument.transpose as i32);
         if let Some(value) = transpose.update(state, current) {
             state.edit_active_instrument(|instrument| instrument.transpose = value as i8);
         }
-        let current = active(state).map_or(0, |instrument| instrument.finetune as i32);
+        let current = active_instrument(state).map_or(0, |instrument| instrument.finetune as i32);
         if let Some(value) = finetune.update(state, current) {
             state.edit_active_instrument(|instrument| instrument.finetune = value as i8);
         }
-        let volume = active(state).map_or(0, |instrument| instrument.volume);
+        let volume = active_instrument(state).map_or(0, |instrument| instrument.volume);
         self.update_volume(state, volume);
-        let hold_decay =
-            active(state).map_or([0, 0], |instrument| [instrument.hold, instrument.decay]);
+        let hold_decay = active_instrument(state)
+            .map_or([0, 0], |instrument| [instrument.hold, instrument.decay]);
         for (textbox, value) in self.hold_decay.iter_mut().zip(hold_decay) {
             if !textbox.is_focused() {
                 textbox.set_text(value.to_string());
             }
         }
 
-        let instrument = active(state);
+        self.update_repeats(state);
+
+        let instrument = active_instrument(state);
         if !self.name.is_focused() {
             let name = instrument.map_or("", |instrument| instrument.name.as_str());
             self.name.set_text(name);
         }
         let sample = instrument.and_then(OctamedicInstrument::sample);
         self.length.set_text(length_text(sample));
-        let (start, end) = sample.and_then(|sample| sample.repeat).unwrap_or((0, 0));
-        let [repeat, repeat_length] = &mut self.repeats;
-        repeat.set_text(start.to_string());
-        repeat_length.set_text((end - start).to_string());
         let kind = instrument.map(|instrument| &instrument.kind);
         // an empty slot is a sample with nothing in it yet
         let toggled = [
@@ -374,7 +432,7 @@ impl Gadget<AppState, Event> for Instrument {
     fn handle_event(&mut self, state: &mut AppState, event: &Event) -> bool {
         // every text box sees every click, it's how one finds out it lost focus
         let mut handled = self.name.handle_event(state, event);
-        for textbox in &mut self.hold_decay {
+        for textbox in self.hold_decay.iter_mut().chain(&mut self.repeats) {
             handled |= textbox.handle_event(state, event);
         }
         for stepper in &mut self.stepped {
@@ -438,11 +496,6 @@ fn unhooked(button: Button) -> Button {
     return button.enabled(false);
 }
 
-// held down, it keeps stepping
-fn repeating(button: Button) -> Button {
-    return button.repeat(DEFAULT_REPEAT_DELAY, DEFAULT_REPEAT_INTERVAL);
-}
-
 fn label_button(label: &'static str) -> Button {
     return unhooked(Button::new(label).font(fonts::LABEL));
 }
@@ -478,7 +531,10 @@ mod tests {
     use rustuition::{rect::Point, target::Framebuffer};
 
     use super::*;
-    use crate::framework::event::MouseButton;
+    use crate::framework::{
+        event::MouseButton,
+        keys::{KeyCode, KeyMods},
+    };
 
     const AREA: Rect = Rect::new(0, 0, 448, 45);
 
@@ -630,6 +686,83 @@ mod tests {
         click(&mut panel, &mut state, NAME);
         assert_eq!(active(&state).hold, 99);
         assert_eq!(panel.hold_decay[0].text(), "99");
+    }
+
+    fn type_in(panel: &mut Instrument, state: &mut AppState, rect: Rect, typed: &str) {
+        click(panel, state, rect);
+        for character in typed.chars() {
+            panel.handle_event(state, &Event::text(character));
+            update(panel, state);
+        }
+        click(panel, state, NAME);
+    }
+
+    fn repeat(state: &AppState) -> Option<(usize, usize)> {
+        return active(state).sample().unwrap().repeat;
+    }
+
+    #[test]
+    fn typing_the_repeat() {
+        let (mut panel, mut state) = panel();
+        let [begin, length] = REPEAT_BOXES;
+        // left alone while it's typed, so 3 on the way to 30 doesn't squeeze the loop
+        click(&mut panel, &mut state, begin);
+        panel.handle_event(&mut state, &Event::text('3'));
+        update(&mut panel, &mut state);
+        assert_eq!(repeat(&state), Some((20, 60)));
+        panel.handle_event(&mut state, &Event::text('0'));
+        click(&mut panel, &mut state, NAME);
+        assert_eq!(repeat(&state), Some((30, 70)));
+        type_in(&mut panel, &mut state, length, "10");
+        assert_eq!(repeat(&state), Some((30, 40)));
+        // the end stops at the sample's, and the start goes on a word
+        type_in(&mut panel, &mut state, begin, "81");
+        assert_eq!(repeat(&state), Some((80, 90)));
+        assert_eq!(panel.repeats[0].text(), "80");
+        type_in(&mut panel, &mut state, length, "999");
+        assert_eq!(repeat(&state), Some((80, 100)));
+        assert_eq!(panel.repeats[1].text(), "20");
+    }
+
+    #[test]
+    fn a_repeat_that_cant_be_kept_is_turned_down() {
+        let (mut panel, mut state) = panel();
+        let [begin, length] = REPEAT_BOXES;
+        for (rect, typed) in [(begin, "200"), (length, "2"), (length, "x")] {
+            type_in(&mut panel, &mut state, rect, typed);
+            assert_eq!(repeat(&state), Some((20, 60)));
+        }
+        assert_eq!(panel.repeats[1].text(), "40");
+        type_in(&mut panel, &mut state, length, "0");
+        assert_eq!(repeat(&state), None);
+    }
+
+    #[test]
+    fn enter_takes_the_repeat() {
+        let (mut panel, mut state) = panel();
+        click(&mut panel, &mut state, REPEAT_BOXES[0]);
+        panel.handle_event(&mut state, &Event::text('4'));
+        let enter = Event::Key {
+            key: KeyCode::Return,
+            mods: KeyMods::NONE,
+            repeat: false,
+        };
+        panel.handle_event(&mut state, &enter);
+        update(&mut panel, &mut state);
+        assert_eq!(repeat(&state), Some((4, 44)));
+    }
+
+    #[test]
+    fn changing_instrument_drops_a_half_typed_repeat() {
+        let (mut panel, mut state) = panel();
+        let bass = active(&state);
+        state.replace_instrument(InstrumentId(2), bass);
+        click(&mut panel, &mut state, REPEAT_BOXES[0]);
+        panel.handle_event(&mut state, &Event::text('4'));
+        state.next_instrument();
+        update(&mut panel, &mut state);
+        assert_eq!(repeat(&state), Some((20, 60)));
+        assert_eq!(panel.repeats[0].text(), "20");
     }
 
     #[test]

@@ -449,10 +449,6 @@ impl App {
     /// At the pointer, which is at `x`, `y` now. A touch is the left button.
     pub fn mouse_button(&mut self, button: event::MouseButton, pressed: bool, x: f32, y: f32) {
         self.window_pointer = [x, y];
-        // presses in the bars around the screen would land on its edge
-        if pressed && !self.viewport.contains([x, y]) {
-            return;
-        }
         if button == event::MouseButton::Right {
             self.state.right_button_held = pressed;
         }
@@ -466,7 +462,7 @@ impl App {
     /// `PixelDelta` needs turning into logical pixels with the window's scale factor first.
     pub fn wheel(&mut self, delta: [f32; 2]) {
         let [x, y] = self.window_pointer;
-        // like presses, the bars around the screen would land on its edge
+        // in the bars around the screen it would scroll whatever's on its edge
         if self.viewport.contains([x, y]) {
             self.mouse_event(x, y, |pos| Event::Wheel(Wheel { pos, delta }));
         }
@@ -1151,14 +1147,13 @@ mod tests {
     }
 
     #[test]
-    fn presses_in_the_bars_are_ignored_but_not_releases() {
+    fn a_press_in_the_bars_lands_on_the_edge() {
         let mut app = app();
-        let (in_bar, on_screen) = bar_and_screen(&app);
+        let (in_bar, _) = bar_and_screen(&app);
         let right = event::MouseButton::Right;
         app.mouse_button(right, true, in_bar[0], in_bar[1]);
-        assert!(!app.state.right_button_held);
-        app.mouse_button(right, true, on_screen[0], on_screen[1]);
         assert!(app.state.right_button_held);
+        assert_eq!(app.pointer.y, 0);
         app.mouse_button(right, false, in_bar[0], in_bar[1]);
         assert!(!app.state.right_button_held);
     }
