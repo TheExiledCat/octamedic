@@ -2,6 +2,7 @@ use std::{
     collections::VecDeque,
     ops::{Range, RangeInclusive},
     sync::{Arc, Weak},
+    time::Duration,
 };
 
 use octamedic_core::{
@@ -17,7 +18,7 @@ use octamedic_core::{
 use rustuition::{
     font::Font,
     gadget::Gadget,
-    gadgets::button::{ContentArea, Triangle},
+    gadgets::button::{ContentArea, DEFAULT_REPEAT_DELAY, Triangle},
     painter::{Painter, Pen},
     rect::{Point, Rect},
     shape::{
@@ -39,7 +40,7 @@ use crate::{
         event::{Event, MouseButton},
         keymap::{Action, Key, KeyActions, Keymap},
         keys::KeyCode,
-        widgets::{self, Button, Textbox, symbols::draw_rows},
+        widgets::{self, Button, Textbox, repeating, symbols::draw_rows},
     },
 };
 
@@ -128,6 +129,8 @@ const LOOP_ON: &str = "LOOP ON";
 const LOOP_START: &str = "S";
 const LOOP_END: &str = "E";
 const LOOP_STEP: usize = 2;
+// faster than other buttons, LOOP_STEP is small
+const LOOP_ARROW_INTERVAL: Duration = Duration::from_millis(40);
 const TOO_LONG: &str = "Sample would be too long";
 // the loop markers are sprites with colours of their own: a line down the waveform with a flag
 // at the top, the start's to its left and the end's to its right, filled yellow on the selected
@@ -697,11 +700,15 @@ impl SampleEditor {
         let loop_arrows = LOOP_ARROWS
             .into_iter()
             .zip([Left, Right])
-            .map(|(rect, direction)| (Button::new(Triangle::arrow(direction)), rect));
+            .map(|(rect, direction)| {
+                let arrow = Button::new(Triangle::arrow(direction))
+                    .repeat(DEFAULT_REPEAT_DELAY, LOOP_ARROW_INTERVAL);
+                return (arrow, rect);
+            });
         let to_zero = TO_ZERO
             .into_iter()
             .zip([0, 1])
-            .map(|(rect, side)| (Button::new(to_zero_label(side)), rect));
+            .map(|(rect, side)| (repeating(Button::new(to_zero_label(side))), rect));
         let octaves = OCTAVES
             .into_iter()
             .zip([Up, Down])
@@ -836,6 +843,11 @@ impl SampleEditor {
         return [selected, other].into_iter().find_map(|which| {
             let at = loop_end_at(repeat, which);
             let [flag, line] = self.marker_rects(at, which);
+            // a pixel past the line, to grab a flag that's off the edge
+            let flag = match which {
+                LoopEnd::Start => Rect::new(flag.x, flag.y, flag.w + 1, flag.h),
+                LoopEnd::End => Rect::new(flag.x - 1, flag.y, flag.w + 1, flag.h),
+            };
             let grabbed = (visible.start..=visible.end).contains(&at)
                 && (flag.contains(pos) || line.contains(pos));
             return grabbed.then_some((which, line.x));
@@ -868,8 +880,8 @@ impl SampleEditor {
         let sample = active_sample(state);
         let repeat = sample.and_then(|sample| sample.repeat);
         let limit = sample.map_or(0, |sample| sample.loop_limit());
-        let which = self.selected_loop_end;
-        let selected = repeat.map(|repeat| loop_end_at(repeat, which));
+        let loop_end = self.selected_loop_end;
+        let selected = repeat.map(|repeat| loop_end_at(repeat, loop_end));
         let moves = [
             selected.map(|at| at.saturating_sub(LOOP_STEP)),
             selected.map(|at| at + LOOP_STEP),
@@ -901,7 +913,7 @@ impl SampleEditor {
             if self.picture_clicked(index)
                 && let Some(to) = to
             {
-                move_loop_end(state, which, to);
+                move_loop_end(state, loop_end, to);
             }
         }
         if let Some((dragged, offset)) = self.dragged_loop_end {
@@ -920,8 +932,9 @@ impl SampleEditor {
         }
         let looping = active_sample(state).is_some_and(|sample| sample.repeat.is_some());
         self.button(LOOP_ON).set_toggled(looping);
-        self.button(LOOP_START).set_toggled(which == LoopEnd::Start);
-        self.button(LOOP_END).set_toggled(which == LoopEnd::End);
+        self.button(LOOP_START)
+            .set_toggled(loop_end == LoopEnd::Start);
+        self.button(LOOP_END).set_toggled(loop_end == LoopEnd::End);
     }
 
     fn sample_input(&mut self, state: &mut AppState, length: usize) {
@@ -1025,17 +1038,17 @@ impl SampleEditor {
         };
         let visible = self.view.visible();
         painter.clipped(waveform, |painter| {
-            for which in [LoopEnd::Start, LoopEnd::End] {
-                let at = loop_end_at(repeat, which);
+            for loop_end in [LoopEnd::Start, LoopEnd::End] {
+                let at = loop_end_at(repeat, loop_end);
                 if !(visible.start..=visible.end).contains(&at) {
                     continue;
                 }
                 let [flag, line] = self
-                    .marker_rects(at, which)
+                    .marker_rects(at, loop_end)
                     .map(|rect| rect.within(waveform));
                 painter.fill_color(flag, MARKER_BLUE);
                 painter.fill_color(line, MARKER_BLUE);
-                if which == self.selected_loop_end {
+                if loop_end == self.selected_loop_end {
                     let [x, y] = MARKER_FLAG_BORDER;
                     let inside = Rect::new(flag.x + x, flag.y + y, flag.w - 2 * x, flag.h - 2 * y);
                     painter.fill_color(inside, MARKER_YELLOW);
@@ -1172,6 +1185,9 @@ impl Gadget<AppState, Event> for SampleEditor {
             self.range_anchor = None;
             self.turned_off_loop = None;
             self.dragged_loop_end = None;
+        }
+        for (button, _) in &mut self.buttons {
+            button.update(state);
         }
         // the sample can have been changed elsewhere since, by BUFFSIZE's prompt or a load
         self.keep_range_inside(sample_length(state));
@@ -2159,6 +2175,24 @@ mod tests {
         );
         editor.update(&mut state);
         assert_eq!(repeat(&state), Some((200, 800)));
+    }
+
+    #[test]
+    fn a_flag_off_the_edge_can_still_be_grabbed() {
+        let mut state = state();
+        with_loop(&mut state, vec![0; 1000], Some((0, 1000)));
+        let (mut editor, _) = drawn_editor(&mut state);
+        let waveform = WAVEFORM.within(AREA);
+        let button = MouseButton::Left;
+        // both flags are off the edge, the column beside each line grabs it
+        for (column, which) in [(637, LOOP_END), (2, LOOP_START)] {
+            let pos = Point::new(waveform.x + column, waveform.y + 3);
+            editor.handle_event(&mut state, &Event::MouseDown { pos, button });
+            editor.handle_event(&mut state, &Event::MouseUp { pos, button });
+            editor.update(&mut state);
+            assert!(editor.button(which).is_toggled());
+        }
+        assert_eq!(repeat(&state), Some((0, 1000)));
     }
 
     #[test]

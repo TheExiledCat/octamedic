@@ -1,6 +1,5 @@
 use rustuition::{
     gadget::Gadget,
-    gadgets::button::{DEFAULT_REPEAT_DELAY, DEFAULT_REPEAT_INTERVAL},
     painter::{Painter, Pen},
     rect::Rect,
 };
@@ -262,12 +261,13 @@ fn set_line_count(state: &mut AppState, lines: usize) {
 }
 
 fn step_button(arrow: &'static Picture) -> Button {
-    return Button::new(picture(arrow)).repeat(DEFAULT_REPEAT_DELAY, DEFAULT_REPEAT_INTERVAL);
+    return widgets::repeating(Button::new(picture(arrow)));
 }
 
 impl Gadget<AppState, Event> for Block {
     fn update(&mut self, state: &mut AppState) {
         state.typing |= self.lines_box.is_focused() || self.expand_factor.is_focused();
+        self.buttons().for_each(|button| button.update(state));
         let clipboard: [(&mut Button, fn(&mut AppState)); 9] = [
             (&mut self.cut_track, AppState::cut_track),
             (&mut self.copy_track, AppState::copy_track),
