@@ -1,5 +1,49 @@
 # Changelog
 
+## v0.2.2 - 2026-12-31
+
+Hot save, typing in the instrument's loop, holding down step buttons, and an easier time with the
+loop markers in the sample editor.
+
+### Added
+
+- **Ctrl+S** saves the song over the file it was last loaded from or saved to, in the same format,
+  without asking. Until a song has been loaded or saved with SAVE SONG, it says so instead. Clearing
+  the song or loading another one forgets the old file
+- **R/B and R/L** in the instrument panel can be typed in. The number is taken when you press
+  Enter or click elsewhere, and Escape leaves the loop as it was:
+  - R/B moves the loop and keeps its length. On a sample without a loop, it starts one that runs
+    to the end of the sample
+  - R/L sets the loop's length, and `0` turns the loop off
+  - The start goes on an even byte and the loop stops at the end of the sample. A loop too short
+    to keep, or one starting past the end, is turned down and the old numbers come back
+- Holding down a button keeps it stepping:
+  - The sample editor's loop arrows, which move the selected end of the loop faster than other
+    buttons repeat, as each step is only 2 samples
+  - The sample editor's buttons that move the loop to the next zero crossing
+  - The four LINES arrows in the block panel
+
+### Changed
+
+- The **TIMER** restarts when you play the song or the block from the start. Continuing the song
+  or block leaves it running
+- **Escape** in the LINES, DIR and FILE boxes now gives up on what was typed. Before, it was taken
+  like Enter
+- A click in the black bars around the screen lands on the nearest edge of the screen. Before, it
+  was ignored, even where the pointer was drawn right on the edge
+
+### Fixed
+
+- A loop marker on the very edge of the sample editor's waveform, like a loop starting at sample 0,
+  can be grabbed now. Its flag was off the screen, which left only the thin line to grab
+- Clicking away from the DIR box without changing it no longer reloads the folder, which lost the
+  selected file
+
+### Removed
+
+- The delete file button above the file browser. **DEL FILE** in the header does the same thing.
+  The delete folder and new folder buttons are still there
+
 ## v0.2.1 - 2026-12-29
 
 A hotfix for the block and play sequence buttons, plus range shortcuts.
