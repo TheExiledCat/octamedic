@@ -121,8 +121,6 @@ pub struct Instrument {
     hold_decay: [Textbox; 2],
     // the loop's start and length
     repeats: [Textbox; 2],
-    // which of them was being typed in last update
-    repeat_focused: [bool; 2],
     types: [Button; 3],
     volume: Button,
     volume_slider: SteppedSlider,
@@ -158,8 +156,7 @@ impl Instrument {
                 Stepper::new(MIN_FINETUNE as i32, MAX_FINETUNE as i32),
             ],
             hold_decay: std::array::from_fn(hold_decay_box),
-            repeats: std::array::from_fn(|_| repeat_box()),
-            repeat_focused: [false; 2],
+            repeats: std::array::from_fn(repeat_box),
             types: TYPES.map(|(label, _)| label_button(label)),
             volume: Button::new("00/00").font(fonts::INTERFACE),
             volume_slider: SteppedSlider::new(
@@ -188,8 +185,6 @@ impl Instrument {
             .chain(&mut self.hold_decay)
             .chain(&mut self.repeats);
         boxes.for_each(|textbox| textbox.set_focused(false));
-        // what's in them was meant for the last instrument
-        self.repeat_focused = [false; 2];
     }
 
     fn update_transport(&mut self, state: &mut AppState) {
@@ -228,15 +223,7 @@ impl Instrument {
         self.volume.set_text(format!("{volume:02}/{volume:02X}"));
     }
 
-    // taken on leaving the box, typing 1000 would squeeze the loop to 1, 10, 100 on the way
-    fn update_repeats(&mut self, state: &mut AppState) {
-        for (index, textbox) in self.repeats.iter().enumerate() {
-            let focused = textbox.is_focused();
-            if self.repeat_focused[index] && !focused {
-                type_repeat(state, index, textbox.text());
-            }
-            self.repeat_focused[index] = focused;
-        }
+    fn update_repeats(&mut self, state: &AppState) {
         let sample = active_instrument(state).and_then(OctamedicInstrument::sample);
         let (start, end) = sample.and_then(|sample| sample.repeat).unwrap_or((0, 0));
         for (textbox, value) in self.repeats.iter_mut().zip([start, end - start]) {
@@ -268,14 +255,17 @@ fn hold_decay_box(index: usize) -> Textbox {
         });
 }
 
-fn repeat_box() -> Textbox {
+// committed, not taken as typed, or typing 1000 would squeeze the loop to 1, 10, 100 on the way
+fn repeat_box(index: usize) -> Textbox {
     return widgets::textbox()
         .padding(1)
         .max_length(6)
-        .select_on_focus();
+        .select_on_focus()
+        .on_commit(move |state: &mut AppState, text| type_repeat(state, index, text));
 }
 
-// R/B moves the loop, R/L its end, 0 turns it off; one MMD can't keep is ignored
+// R/B moves the loop, or loops to the end without one, R/L moves its end, 0 turns it off; one
+// MMD can't keep is ignored
 fn type_repeat(state: &mut AppState, index: usize, text: &str) {
     let Ok(typed) = text.trim().parse::<usize>() else {
         return;
@@ -283,7 +273,7 @@ fn type_repeat(state: &mut AppState, index: usize, text: &str) {
     let Some(sample) = active_instrument(state).and_then(OctamedicInstrument::sample) else {
         return;
     };
-    let (start, end) = sample.repeat.unwrap_or((0, 0));
+    let (start, end) = sample.repeat.unwrap_or((0, sample.loop_limit()));
     let (start, length) = match index {
         0 => (typed, end - start),
         _ => (start, typed),
@@ -531,10 +521,7 @@ mod tests {
     use rustuition::{rect::Point, target::Framebuffer};
 
     use super::*;
-    use crate::framework::{
-        event::MouseButton,
-        keys::{KeyCode, KeyMods},
-    };
+    use crate::framework::{event::MouseButton, keys::KeyCode};
 
     const AREA: Rect = Rect::new(0, 0, 448, 45);
 
@@ -738,18 +725,24 @@ mod tests {
     }
 
     #[test]
-    fn enter_takes_the_repeat() {
+    fn enter_takes_the_repeat_and_escape_doesnt() {
         let (mut panel, mut state) = panel();
-        click(&mut panel, &mut state, REPEAT_BOXES[0]);
-        panel.handle_event(&mut state, &Event::text('4'));
-        let enter = Event::Key {
-            key: KeyCode::Return,
-            mods: KeyMods::NONE,
-            repeat: false,
-        };
-        panel.handle_event(&mut state, &enter);
-        update(&mut panel, &mut state);
-        assert_eq!(repeat(&state), Some((4, 44)));
+        for (key, wanted) in [(KeyCode::Escape, (20, 60)), (KeyCode::Return, (4, 44))] {
+            click(&mut panel, &mut state, REPEAT_BOXES[0]);
+            panel.handle_event(&mut state, &Event::text('4'));
+            panel.handle_event(&mut state, &Event::key(key));
+            update(&mut panel, &mut state);
+            assert_eq!(repeat(&state), Some(wanted));
+        }
+    }
+
+    #[test]
+    fn a_repeat_begin_without_a_loop_loops_to_the_end() {
+        let (mut panel, mut state) = panel();
+        type_in(&mut panel, &mut state, REPEAT_BOXES[1], "0");
+        assert_eq!(repeat(&state), None);
+        type_in(&mut panel, &mut state, REPEAT_BOXES[0], "30");
+        assert_eq!(repeat(&state), Some((30, 100)));
     }
 
     #[test]

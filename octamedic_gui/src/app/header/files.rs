@@ -1,4 +1,7 @@
-use std::{array, path::PathBuf};
+use std::{
+    array,
+    path::{Path, PathBuf},
+};
 
 use mmd::mmd::{conversion::ToModule, writer::OctamedMMDWriter};
 use octamedic_core::{data::instrument::InstrumentKind, engine::record::Recorder, export};
@@ -65,8 +68,9 @@ pub struct Files {
 impl Files {
     pub fn new() -> Self {
         let name_box = || widgets::textbox().padding(0);
+        // unchanged, it's left alone, or a click on the browser would land on a reloaded list
         let dir = name_box().on_commit(|state: &mut AppState, dir| {
-            if !dir.is_empty() {
+            if !dir.is_empty() && Path::new(dir) != state.browser.path() {
                 let _ = state.browser.open(dir);
             }
         });
@@ -506,6 +510,17 @@ mod tests {
         enter_dir(&mut files, &mut state, &temp.to_string_lossy());
         assert_eq!(state.browser.path(), temp);
         assert_eq!(files.dir.text(), temp.to_string_lossy());
+    }
+
+    #[test]
+    fn leaving_dir_unchanged_keeps_the_selection() {
+        let mut state = AppState::new(OctamedicProject::new(), EngineHandle::disconnected());
+        let mut files = Files::new();
+        files.update(&mut state);
+        state.browser.select_file(Some("tune.mmd1".to_owned()));
+        let path = files.dir.text().to_owned();
+        enter_dir(&mut files, &mut state, &path);
+        assert_eq!(state.browser.selected_file(), Some("tune.mmd1"));
     }
 
     #[test]
