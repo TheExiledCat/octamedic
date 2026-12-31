@@ -54,6 +54,7 @@ impl EditCursor {
     pub fn move_tracks(&mut self, delta: isize, tracks: usize) {
         if tracks > 0 {
             self.track = wrap(self.track, delta, tracks);
+            self.column = 0;
         }
     }
 
