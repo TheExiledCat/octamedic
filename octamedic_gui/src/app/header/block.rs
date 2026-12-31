@@ -8,10 +8,7 @@ use rustuition::{
 use crate::{
     app::{
         fonts,
-        header::{
-            finished_edit,
-            labels::{Picture, Words, draw_words, picture, placed, placed_at},
-        },
+        header::labels::{Picture, Words, draw_words, picture, placed, placed_at},
         state::AppState,
     },
     framework::{
@@ -106,7 +103,6 @@ pub struct Block {
     track_counts: [Button; 4],
 
     lines_box: Textbox,
-    lines_box_was_focused: bool,
     lines_dec: Button,
     lines_inc: Button,
     lines_dec_10: Button,
@@ -155,8 +151,11 @@ impl Block {
             track_counts: TRACK_COUNT_LABELS
                 .map(|digits| Button::new(placed_at(fonts::TRACKS_BOLD, 2, digits))),
 
-            lines_box: number_box(LINES_PADDING),
-            lines_box_was_focused: false,
+            lines_box: number_box(LINES_PADDING).on_commit(|state: &mut AppState, text| {
+                if let Ok(lines) = text.trim().parse() {
+                    set_line_count(state, lines);
+                }
+            }),
             lines_dec: step_button(&ARROW_LEFT),
             lines_inc: step_button(&ARROW_RIGHT),
             lines_dec_10: step_button(&DOUBLE_ARROW_LEFT),
@@ -255,6 +254,13 @@ const DOUBLE_ARROW_RIGHT: Picture = Picture {
     ],
 };
 
+fn set_line_count(state: &mut AppState, lines: usize) {
+    if let Some(pattern) = state.active_pattern_mut() {
+        pattern.set_line_count(lines);
+    }
+    state.clamp_cursor_to_active_pattern();
+}
+
 fn step_button(arrow: &'static Picture) -> Button {
     return Button::new(picture(arrow)).repeat(DEFAULT_REPEAT_DELAY, DEFAULT_REPEAT_INTERVAL);
 }
@@ -295,21 +301,9 @@ impl Gadget<AppState, Event> for Block {
         }
         track_count_group.sync(Some(active_tracks));
 
-        // committed before the box is refreshed, or the refresh would overwrite what was typed
-        let typed_lines = finished_edit(&self.lines_box, &mut self.lines_box_was_focused)
-            .and_then(|text| text.trim().parse::<usize>().ok());
-        if let Some(lines) = typed_lines {
-            if let Some(pattern) = state.active_pattern_mut() {
-                pattern.set_line_count(lines);
-            }
-            state.clamp_cursor_to_active_pattern();
-        }
         let step_lines = |state: &mut AppState, delta: isize| {
             let lines = state.active_pattern().map_or(1, |p| p.line_count()) as isize;
-            if let Some(pattern) = state.active_pattern_mut() {
-                pattern.set_line_count((lines + delta).max(1) as usize);
-            }
-            state.clamp_cursor_to_active_pattern();
+            set_line_count(state, (lines + delta).max(1) as usize);
         };
         if self.lines_dec.clicked().is_some() {
             step_lines(state, -1);
@@ -504,6 +498,7 @@ mod tests {
     use rustuition::{event::MouseButton, rect::Point, target::Framebuffer};
 
     use super::*;
+    use crate::framework::keys::KeyCode;
 
     // the header's PANEL is 452x47, with a 1px inverted frame eating into that on every side
     const PANEL_INSIDE: Rect = Rect::new(0, 0, 450, 45);
@@ -691,9 +686,8 @@ mod tests {
         let mut block = Block::new();
         let mut state = new_state();
         block.lines_box.set_focused(true);
-        block.update(&mut state);
         block.lines_box.set_text("100");
-        block.lines_box.set_focused(false);
+        block.handle_event(&mut state, &Event::key(KeyCode::Return));
         block.update(&mut state);
         assert_eq!(state.active_pattern().unwrap().line_count(), 100);
         assert_eq!(block.lines_box.text(), "100");

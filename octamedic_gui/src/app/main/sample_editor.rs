@@ -599,7 +599,6 @@ pub struct SampleEditor {
     // while dragging out the range, the sample that stays put
     range_anchor: Option<usize>,
     // Enter was pressed in BUFFSIZE, rather than it being left some other way
-    buffer_size_entered: bool,
     mouse: WaveformMouse,
     selected_loop_end: LoopEnd,
     // PITCH, the period the sample sounds right at, and DEST, the one CHANGE RATE moves it to
@@ -677,6 +676,11 @@ impl SampleEditor {
                     DEST_BOX,
                 ];
                 textbox.set_enabled(volume || hooked_up.contains(&index));
+                if index == BUFFSIZE_BOX {
+                    textbox = textbox.on_commit(|state: &mut AppState, typed| {
+                        ask_sample_size(state, typed, sample_length(state));
+                    });
+                }
                 return (textbox, rect);
             })
             .collect();
@@ -726,7 +730,6 @@ impl SampleEditor {
             range_start: 0,
             range_end: 0,
             range_anchor: None,
-            buffer_size_entered: false,
             mouse: WaveformMouse::default(),
             free_hand: false,
             selected_loop_end: LoopEnd::Start,
@@ -1239,9 +1242,6 @@ impl Gadget<AppState, Event> for SampleEditor {
         self.button(FREEHAND).set_toggled(free_hand);
         let label = save_type_label(state.instrument_save_type);
         self.button(SAVE_TYPE).set_text(label);
-        if std::mem::take(&mut self.buffer_size_entered) {
-            ask_sample_size(state, self.boxes[BUFFSIZE_BOX].0.text(), length);
-        }
         let buffer_size = &mut self.boxes[BUFFSIZE_BOX].0;
         if !buffer_size.is_focused() {
             buffer_size.set_text(length.to_string());
@@ -1250,16 +1250,6 @@ impl Gadget<AppState, Event> for SampleEditor {
     }
 
     fn handle_event(&mut self, state: &mut AppState, event: &Event) -> bool {
-        let enter = matches!(
-            event,
-            Event::Key {
-                key: KeyCode::Return | KeyCode::NumpadEnter,
-                ..
-            }
-        );
-        if enter && self.boxes[BUFFSIZE_BOX].0.is_focused() {
-            self.buffer_size_entered = true;
-        }
         if self.pick_note(state, event) {
             return true;
         }
