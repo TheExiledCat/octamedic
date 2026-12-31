@@ -14,7 +14,6 @@ use crate::{
     app::{
         files::load_module,
         fonts,
-        header::finished_edit,
         prompt::Prompt,
         state::{AppState, InstrumentSaveType, ModFormat, SaveFormat},
     },
@@ -61,13 +60,20 @@ pub struct Files {
     map: [Button; 2],
     dir: Textbox,
     file: Textbox,
-    dir_was_focused: bool,
-    file_was_focused: bool,
 }
 
 impl Files {
     pub fn new() -> Self {
         let name_box = || widgets::textbox().padding(0);
+        let dir = name_box().on_commit(|state: &mut AppState, dir| {
+            if !dir.is_empty() {
+                let _ = state.browser.open(dir);
+            }
+        });
+        let file = name_box().on_commit(|state: &mut AppState, file| {
+            let file = (!file.is_empty()).then(|| file.to_owned());
+            state.browser.select_file(file);
+        });
         let unhooked = |button: Button| button.enabled(false);
         return Self {
             mod_format: Button::new(mod_format_label(ModFormat::default()))
@@ -82,10 +88,8 @@ impl Files {
             del_file: Button::new(stacked_text(&DEL_FILE_LINES)),
             msg: array::from_fn(|_| unhooked(label_button("MSG"))),
             map: array::from_fn(|_| unhooked(label_button("MAP"))),
-            dir: name_box(),
-            file: name_box(),
-            dir_was_focused: false,
-            file_was_focused: false,
+            dir,
+            file,
         };
     }
 
@@ -111,16 +115,6 @@ impl Gadget<AppState, Event> for Files {
     // a folder that can't be opened leaves the browser where it was, so DIR goes back to its path
     fn update(&mut self, state: &mut AppState) {
         state.typing |= self.dir.is_focused() || self.file.is_focused();
-        if let Some(dir) = finished_edit(&self.dir, &mut self.dir_was_focused) {
-            if !dir.is_empty() {
-                let _ = state.browser.open(dir);
-            }
-        }
-        if let Some(file) = finished_edit(&self.file, &mut self.file_was_focused) {
-            state
-                .browser
-                .select_file((!file.is_empty()).then_some(file));
-        }
         let [load_song, save_song] = &mut self.song;
         if load_song.clicked().is_some() {
             load_selected_song(state);
@@ -472,12 +466,12 @@ mod tests {
     use rustuition::rect::Point;
 
     use super::*;
+    use crate::framework::keys::KeyCode;
 
     fn enter_dir(files: &mut Files, state: &mut AppState, text: &str) {
         files.dir.set_focused(true);
-        files.update(state);
         files.dir.set_text(text);
-        files.dir.set_focused(false);
+        files.handle_event(state, &Event::key(KeyCode::Return));
         files.update(state);
     }
 
@@ -532,9 +526,8 @@ mod tests {
         files.update(&mut state);
         assert_eq!(files.file.text(), "tune.mmd1");
         files.file.set_focused(true);
-        files.update(&mut state);
         files.file.set_text("other.mmd0");
-        files.file.set_focused(false);
+        files.handle_event(&mut state, &Event::key(KeyCode::Return));
         files.update(&mut state);
         assert_eq!(state.browser.selected_file(), Some("other.mmd0"));
     }
@@ -626,7 +619,7 @@ mod tests {
         state.browser.open(&folder).unwrap();
         save_song_in_picked_format(&mut state, "myrender");
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &Event::key(KeyCode::Return));
         let saved = folder.join("myrender.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(saved);
@@ -644,7 +637,7 @@ mod tests {
         state.set_song_name("changed");
         save_song_in_picked_format(&mut state, "myrender");
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &Event::key(KeyCode::Return));
         let saved = folder.join("myrender.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(saved);
@@ -680,7 +673,7 @@ mod tests {
         .to_wav_bytes();
         save_song_in_picked_format(&mut state, "myrender");
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &Event::key(KeyCode::Return));
         let saved = std::fs::read(folder.join("myrender.wav")).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(saved, expected);
@@ -782,20 +775,12 @@ mod tests {
         return (state, folder);
     }
 
-    fn key(key: crate::framework::keys::KeyCode) -> Event {
-        return Event::Key {
-            key,
-            mods: crate::framework::keys::KeyMods::NONE,
-            repeat: false,
-        };
-    }
-
     #[test]
     fn del_file_asks_then_deletes() {
         let (mut state, folder) = folder_with_file("old.wav");
         delete_selected_file(&mut state);
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Return));
+        dialogs[0].handle_event(&mut state, &Event::key(KeyCode::Return));
         let gone = !folder.join("old.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(gone);
@@ -808,7 +793,7 @@ mod tests {
         let (mut state, folder) = folder_with_file("keep.wav");
         delete_selected_file(&mut state);
         let mut dialogs = state.take_pending_dialogs();
-        dialogs[0].handle_event(&mut state, &key(crate::framework::keys::KeyCode::Escape));
+        dialogs[0].handle_event(&mut state, &Event::key(KeyCode::Escape));
         let kept = folder.join("keep.wav").exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(kept);
@@ -884,7 +869,7 @@ mod tests {
         let prompt = state.prompt.as_ref().map(Prompt::text);
         assert_eq!(prompt, Some("snare exists, replace it? (Y/N)"));
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
-        crate::app::prompt::handle_event(&mut state, &key(crate::framework::keys::KeyCode::Y));
+        crate::app::prompt::handle_event(&mut state, &Event::key(KeyCode::Y));
         let replaced = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(replaced.len(), 4);

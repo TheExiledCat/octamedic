@@ -45,6 +45,7 @@ pub struct Textbox<S, E = MouseEvent> {
     selection_pen: Pen,
     mix_pens: bool,
     on_update: Option<Rc<dyn TextHandler<S>>>,
+    on_commit: Option<Rc<dyn TextHandler<S>>>,
     enabled: bool,
     // from the last render
     area: Rect,
@@ -74,6 +75,7 @@ impl<S, E> Textbox<S, E> {
             selection_pen: Pen::SHADOW,
             mix_pens: false,
             on_update: None,
+            on_commit: None,
             enabled: true,
             area: Rect::default(),
             events: PhantomData,
@@ -89,6 +91,13 @@ impl<S, E> Textbox<S, E> {
     /// Sets what's called when typing changes the text.
     pub fn on_update(mut self, handler: impl Fn(&mut S, &str) + 'static) -> Self {
         self.on_update = Some(Rc::new(handler));
+        return self;
+    }
+
+    /// Sets what's called with the text when an edit is finished: Enter, or a click outside the
+    /// box while it's focused. Escape and [`set_focused`](Self::set_focused) leave without it.
+    pub fn on_commit(mut self, handler: impl Fn(&mut S, &str) + 'static) -> Self {
+        self.on_commit = Some(Rc::new(handler));
         return self;
     }
 
@@ -426,7 +435,22 @@ impl<S, E> Textbox<S, E> {
         if let Some(handler) = self.on_update.as_ref().filter(|_| changed) {
             handler(state, &self.text);
         }
+        if matches!(
+            input,
+            TextInput::Key {
+                key: EditKey::Enter,
+                ..
+            }
+        ) {
+            self.commit(state);
+        }
         return true;
+    }
+
+    fn commit(&self, state: &mut S) {
+        if let Some(handler) = &self.on_commit {
+            handler(state, &self.text);
+        }
     }
 
     // keeps the cursor inside the box
@@ -471,6 +495,7 @@ impl<S, E> Clone for Textbox<S, E> {
         return Self {
             text: self.text.clone(),
             on_update: self.on_update.clone(),
+            on_commit: self.on_commit.clone(),
             ..*self
         };
     }
@@ -493,7 +518,11 @@ impl<S, E: PointerEvent + TextEvent> Gadget<S, E> for Textbox<S, E> {
                 return true;
             }
             Some(MouseEvent::Down { .. }) => {
+                let focused = self.focused;
                 self.set_focused(false);
+                if focused {
+                    self.commit(state);
+                }
                 return false;
             }
             Some(MouseEvent::Move { pos }) if self.dragging => {
@@ -838,6 +867,29 @@ mod tests {
         );
         assert_eq!(*seen.borrow(), ["ab"]);
         assert!(!textbox.is_focused());
+    }
+
+    #[test]
+    fn commits_on_enter_and_clicking_away_only() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let told = seen.clone();
+        let mut textbox =
+            textbox("").on_commit(move |_, text: &str| told.borrow_mut().push(text.to_owned()));
+        let away = MouseEvent::Down {
+            pos: Point::new(200, 5),
+            button: MouseButton::Left,
+        };
+        textbox.handle_event(&mut (), &away);
+        textbox.set_focused(true);
+        typed(&mut textbox, &[TextInput::Char('b'), key(EditKey::Escape)]);
+        textbox.set_focused(true);
+        textbox.set_focused(false);
+        assert!(seen.borrow().is_empty());
+        textbox.set_focused(true);
+        typed(&mut textbox, &[key(EditKey::Enter)]);
+        textbox.set_focused(true);
+        textbox.handle_event(&mut (), &away);
+        assert_eq!(*seen.borrow(), ["b", "b"]);
     }
 
     #[test]

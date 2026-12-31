@@ -120,6 +120,14 @@ impl Event {
             repeat: false,
         };
     }
+
+    pub fn key(key: KeyCode) -> Self {
+        return Event::Key {
+            key,
+            mods: KeyMods::NONE,
+            repeat: false,
+        };
+    }
 }
 
 #[cfg(test)]
