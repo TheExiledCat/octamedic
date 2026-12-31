@@ -10,7 +10,7 @@ use crate::{
         copyright_bar::CopyrightBar,
         debug_console::DebugConsole,
         footer::{Footer, INFO_HEIGHT},
-        header::Header,
+        header::{Header, files::hot_save},
         main::MainScreens,
         mode::{HeaderMode, MainMode, buttons::ModeBinding},
         screen_filters::open_filters_dialog,
@@ -78,12 +78,16 @@ pub enum MainAction {
     Play(PlayStart),
     ToggleFilter,
     Panel(ModeBinding),
+    HotSave,
 }
 
 impl Action for MainAction {
     // starting again while held would keep restarting, and toggling would flicker
     fn repeats(self) -> bool {
-        return !matches!(self, MainAction::Play(_) | MainAction::ToggleFullscreen);
+        return !matches!(
+            self,
+            MainAction::Play(_) | MainAction::ToggleFullscreen | MainAction::HotSave
+        );
     }
 }
 
@@ -101,6 +105,7 @@ impl MainView {
     pub fn new() -> Self {
         let keys = Keymap::new("main")
             .bind(Key::ctrl(KeyCode::Q), MainAction::Quit, "Quit")
+            .bind(Key::ctrl(KeyCode::S), MainAction::HotSave, "Hot save")
             // temporary, until there's a setting for it
             .bind(Key::ctrl(KeyCode::F12), MainAction::ToggleVideo, "PAL/NTSC")
             .bind(
@@ -338,6 +343,7 @@ impl KeyActions for MainView {
             MainAction::Play(start) => state.start(start),
             MainAction::ToggleFilter => state.set_filter(!state.song().flags.filter_on),
             MainAction::Panel(panel) => panel.apply(state),
+            MainAction::HotSave => hot_save(state),
         }
     }
 
@@ -354,6 +360,7 @@ impl KeyActions for MainView {
             MainAction::Play(PlayStart::ContinueBlock) => "Continue playing the block",
             MainAction::ToggleFilter => "Switch the low pass filter on or off",
             MainAction::Panel(_) => "Show a panel",
+            MainAction::HotSave => "Save over the song file last loaded or saved",
         };
     }
 }

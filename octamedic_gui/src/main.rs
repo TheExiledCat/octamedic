@@ -42,10 +42,12 @@ fn load_project() -> Result<OctamedicProject, String> {
     let Some(path) = std::env::args_os().nth(1).map(PathBuf::from) else {
         return Ok(OctamedicProject::new());
     };
-    return files::load_module(&path).map_err(|error| {
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        format!("Couldn't open {}: {error}", name.to_string_lossy())
-    });
+    return files::load_module(&path)
+        .map(|(project, _)| project)
+        .map_err(|error| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            format!("Couldn't open {}: {error}", name.to_string_lossy())
+        });
 }
 
 // window points per screen pixel across; screen pixels are twice as tall

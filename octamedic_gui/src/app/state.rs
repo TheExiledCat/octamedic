@@ -254,6 +254,8 @@ pub struct AppState {
     pub instrument_save_type: InstrumentSaveType,
     pub mod_format: ModFormat,
     pub save_format: SaveFormat,
+    // what Ctrl+S saves over: the song file last loaded or saved, and its format
+    pub last_song: Option<(PathBuf, ModFormat)>,
     pub palette: IntuitionColorPalette,
     // the D switch
     pub play_on_note: bool,
@@ -437,6 +439,7 @@ impl AppState {
             notified_at: Instant::now(),
             timer: Duration::ZERO,
             timer_resumed: None,
+            last_song: None,
             time: Duration::ZERO,
             playback_start_time: None,
             has_changes: false,
@@ -576,6 +579,7 @@ impl AppState {
         }
         self.palette = screen_palette(&project.palette());
         self.project = project;
+        self.last_song = None;
         self.range = None;
         self.active_song = SongId(0);
         self.active_pattern = PatternId(0);
@@ -2416,6 +2420,7 @@ impl AppState {
     pub fn clear_song(&mut self) {
         self.stop();
         self.song_mut().clear();
+        self.last_song = None;
         self.range = None;
         self.active_pattern = PatternId(0);
         self.cursor = EditCursor::default();

@@ -125,6 +125,7 @@ A few keys that aren't in the original:
 | Ctrl+Z, Ctrl+Y | Undo and redo in the block editor |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut and paste in text fields, through the system clipboard |
 | Ctrl+` | The debug console, with any startup errors and the MIDI messages that come and go |
+| Ctrl+S | Save over the song file last loaded or saved, in its format |
 | Ctrl+Q | Quit |
 
 ## Configuration
