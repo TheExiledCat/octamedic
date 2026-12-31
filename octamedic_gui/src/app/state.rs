@@ -1352,6 +1352,9 @@ impl AppState {
             PlayStart::Block => self.play_pattern(self.active_pattern, 0),
             PlayStart::ContinueBlock => self.play_pattern(self.active_pattern, line),
         }
+        if matches!(start, PlayStart::Song | PlayStart::Block) {
+            self.restart_timer();
+        }
         self.started = Some(start);
     }
 
@@ -3046,6 +3049,19 @@ mod tests {
         assert_eq!(state.timer(), held);
         state.restart_timer();
         assert_eq!(state.timer(), Duration::ZERO);
+    }
+
+    #[test]
+    fn playing_from_the_start_restarts_the_timer() {
+        let mut state = state();
+        state.timer = Duration::from_secs(60);
+        state.start(PlayStart::ContinueBlock);
+        assert!(state.timer() >= Duration::from_secs(60));
+        for start in [PlayStart::Song, PlayStart::Block] {
+            state.timer = Duration::from_secs(60);
+            state.start(start);
+            assert!(state.timer() < Duration::from_secs(1));
+        }
     }
 
     #[test]
