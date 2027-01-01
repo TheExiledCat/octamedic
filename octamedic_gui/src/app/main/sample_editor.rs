@@ -1091,7 +1091,7 @@ impl SampleEditor {
             self.view.resized(sample_length(state));
             self.set_range(range.start..range.start);
         }
-        if self.clicked(PASTE) && !state.clipboard.sample.is_empty() {
+        if self.clicked(PASTE) && !whole.is_empty() && !state.clipboard.sample.is_empty() {
             let clip = state.clipboard.sample.clone();
             edit_sample(state, |sample| sample.with_inserted(range.start, &clip));
             self.view.resized(sample_length(state));
@@ -1854,7 +1854,7 @@ mod tests {
         state.set_instrument(2);
         editor.update(&mut state);
         click(&mut editor, &mut state, PASTE);
-        assert_eq!(data(&state), [-7; 5]);
+        assert!(active_sample(&state).is_none());
     }
 
     #[test]
