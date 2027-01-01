@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.2.3 - 2027-01-01
+
+A small patch: long samples play as they would on an Amiga, and two fixes for editing.
+
+### Changed
+
+- **Samples longer than 128 KB**, such as long WAVs, are cut off during playback as they would be
+  on an Amiga, where the length wraps around: a 160 KB sample plays its first 32 KB, and a 192 KB
+  one its first 64 KB. The rest is silent, but the play position still moves through it. While the
+  selected sample is past that point, the sample editor says "Sample too large (128kb max)"
+
+### Fixed
+
+- Moving to another track with **Alt+Left** or **Alt+Right** now always lands on the note column,
+  as in OctaMED, instead of keeping the column you were in. This also applies when the cursor is
+  set to move to the next track after typing
+- **PASTE** in the sample editor no longer does anything on an empty sample, which used to leave the
+  waveform zoomed in on nothing. CBUFF>S still puts the clipboard into an empty slot
+
+### Known issues
+
+- A looped sample longer than 128 KB only starts looping after its full length, where an Amiga
+  would loop as soon as the part it can play ran out
+
 ## v0.2.2 - 2026-12-31
 
 Hot save, typing in the instrument's loop, holding down step buttons, and an easier time with the
