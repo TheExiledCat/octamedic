@@ -26,6 +26,8 @@ pub const SCOPE_CHANNELS: usize = 4;
 
 pub const SCOPE_LENGTH: usize = 512;
 
+pub const PAULA_MAX_SAMPLE_BYTES: usize = 1024 * 128;
+
 /// Looped after a one-shot sample, so DMA can stay on.
 pub static SILENCE: LazyLock<Arc<OctamedicSample>> = LazyLock::new(|| {
     return Arc::new(OctamedicSample {
@@ -142,6 +144,13 @@ impl SampleRange {
     fn end(&self) -> usize {
         return self.start + self.len;
     }
+
+    // AUDxLEN wraps around, but the rest is still stepped through silently to show the position
+    fn audible_end(&self) -> usize {
+        let wrapped = self.len.checked_sub(1);
+        let audible = wrapped.map_or(0, |len| len % PAULA_MAX_SAMPLE_BYTES + 1);
+        return self.start + audible;
+    }
 }
 
 struct Playing {
@@ -206,8 +215,15 @@ impl Channel {
                 break;
             }
             let index = playing.position as usize;
+            let audible_end = playing.range.audible_end();
             // paula reads past the end as zero
-            let byte = playing.range.sample.data.get(index).copied().unwrap_or(0);
+            let byte = playing
+                .range
+                .sample
+                .data
+                .get(index)
+                .filter(|_| index < audible_end);
+            let byte = byte.copied().unwrap_or(0);
             let next_byte = (index + 1) as f64;
             let held = (next_byte - playing.position).min(remaining);
             sum += byte as f64 * held;
@@ -457,6 +473,27 @@ mod tests {
 
     fn renderer() -> PaulaRenderer {
         return PaulaRenderer::new(SAMPLE_RATE, AmigaClock::PAL, 4, Arc::default());
+    }
+
+    #[test]
+    fn lengths_past_the_maximum_wrap_around() {
+        let data = sample(vec![127; PAULA_MAX_SAMPLE_BYTES + 2]);
+        let mut renderer = renderer();
+        let silence = range(&SILENCE, 0, SILENCE.data.len());
+        play(&mut renderer, range(&data, 0, data.data.len()), 5, silence);
+        assert_near(&render(&mut renderer, 1), &[FULL]);
+        assert_near(&render(&mut renderer, 3), &[FULL, 0.0, 0.0]);
+        assert_eq!(renderer.sample_position(0), Some(4));
+    }
+
+    #[test]
+    fn a_length_at_the_maximum_plays_whole() {
+        let data = sample(vec![127; PAULA_MAX_SAMPLE_BYTES]);
+        let mut renderer = renderer();
+        let silence = range(&SILENCE, 0, SILENCE.data.len());
+        play(&mut renderer, range(&data, 0, data.data.len()), 5, silence);
+        let out = render(&mut renderer, PAULA_MAX_SAMPLE_BYTES);
+        assert_near(&out[out.len() - 1..], &[FULL]);
     }
 
     #[test]

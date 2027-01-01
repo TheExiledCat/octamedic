@@ -6,6 +6,7 @@ use std::{
 };
 
 use octamedic_core::{
+    amiga::paula::PAULA_MAX_SAMPLE_BYTES,
     data::{
         instrument::{
             InstrumentId, InstrumentKind, MIN_LOOP, OctamedicSample, SampleOctaves, word_loop,
@@ -113,7 +114,8 @@ const VOLUMES: RangeInclusive<u32> = 1..=999;
 const VOLUME_OUT_OF_RANGE: &str = "Volume has to be in range 1 - 999";
 const RANGE_DIGITS: usize = 8;
 // the most BUFFSIZE takes, from the manual
-const MAX_SAMPLE_SIZE: usize = 131072;
+const MAX_SAMPLE_SIZE: usize = PAULA_MAX_SAMPLE_BYTES;
+const SAMPLE_TRUNCATED: &str = "Sample too large (128kb max)";
 const MULTI_OCTAVE_LENGTH: &str = "Can't change a multi-octave sample's length";
 const RESIZE_PROMPT: &str = "Clear or retain sample? (C/R)";
 // the notes PITCH and DEST are, grey rather than black
@@ -1191,6 +1193,12 @@ impl Gadget<AppState, Event> for SampleEditor {
         self.view.follow(length);
         if let Some(button) = self.mouse.take_press() {
             self.press_waveform(state, button, length);
+        }
+        let position = state.engine.status().sample_position();
+        if length > PAULA_MAX_SAMPLE_BYTES
+            && position.is_some_and(|at| at > (length - 1) % PAULA_MAX_SAMPLE_BYTES)
+        {
+            state.notify(SAMPLE_TRUNCATED);
         }
         self.edit_loop(state);
         self.change_rate(state);
